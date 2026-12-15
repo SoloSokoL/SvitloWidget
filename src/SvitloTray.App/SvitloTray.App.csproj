@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>SvitloWidget</AssemblyName>
+    <RootNamespace>SvitloTray.App</RootNamespace>
+    <Version>1.0.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SvitloTray.Core\SvitloTray.Core.csproj" />
+    <ProjectReference Include="..\SvitloTray.Infrastructure\SvitloTray.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

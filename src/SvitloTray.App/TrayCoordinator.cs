@@ -1,0 +1,377 @@
+using System.Net.Http;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Threading;
+using SvitloTray.App.Tray;
+using SvitloTray.App.ViewModels;
+using SvitloTray.App.Views;
+using SvitloTray.Core.Models;
+using SvitloTray.Core.Providers;
+using SvitloTray.Core.Services;
+using SvitloTray.Infrastructure.Notifications;
+using SvitloTray.Infrastructure.Settings;
+using SvitloTray.Infrastructure.Startup;
+using SvitloTray.Infrastructure.Updates;
+
+namespace SvitloTray.App;
+
+/// <summary>
+/// Coordinates schedule polling, state evaluation, system tray icon updates, toast notifications, and auto-updates.
+/// </summary>
+public sealed class TrayCoordinator : IDisposable
+{
+    private readonly ISettingsService _settingsService;
+    private readonly IStartupService _startupService;
+    private readonly INotificationService _notificationService;
+    private readonly IPowerStateEvaluator _evaluator;
+    private readonly TrayIconService _tray;
+    private readonly TrayIconRenderer _renderer;
+    private readonly MockScheduleProvider _mockProvider;
+    private readonly ManualScheduleProvider _manualProvider;
+    private readonly LvivOblenergoScheduleProvider _lvivProvider;
+    private readonly IAppUpdateService _updateService;
+    private readonly HttpClient _httpClient;
+    private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _updateTimer;
+
+    private PowerStatusSnapshot _currentStatus = PowerStatusSnapshot.Empty("SvitloWidget");
+    private SettingsWindow? _settingsWindow;
+    private SettingsViewModel? _settingsViewModel;
+    private bool _hasEvaluatedOnce;
+    private bool _suppressSettingsRefresh;
+    private TaskbarWidgetWindow? _widget;
+    private ScheduleSnapshot? _lastSchedule;
+    private Task? _fetchTask;
+    private int _generation;
+    private bool _suppressWarningToast = true;
+    private long _warningsFor;
+    private readonly HashSet<int> _firedWarnings = [];
+
+    public TrayCoordinator(
+        ISettingsService settingsService,
+        IStartupService startupService,
+        INotificationService notificationService,
+        IPowerStateEvaluator evaluator,
+        TrayIconRenderer renderer)
+    {
+        _settingsService = settingsService;
+        _startupService = startupService;
+        _notificationService = notificationService;
+        _evaluator = evaluator;
+
+        _renderer = renderer;
+
+        _httpClient = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(10)
+        };
+        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("SvitloWidget/1.0");
+
+        _mockProvider = new MockScheduleProvider(() => _settingsService.Current.MockScenario);
+        _manualProvider = new ManualScheduleProvider(
+            () => _settingsService.Current.ManualOutages,
+            () => _settingsService.Current.ManualEmergencyActive);
+        _lvivProvider = new LvivOblenergoScheduleProvider(
+            _httpClient,
+            () => _settingsService.Current.LvivQueueGroup,
+            () => TimeSpan.FromSeconds(Math.Clamp(_settingsService.Current.RefreshIntervalSeconds, 30, 3600)));
+        _updateService = new GitHubAutoUpdateService(_httpClient);
+
+        _tray = new TrayIconService(renderer);
+        _tray.DisplayModeToggleRequested += (_, _) =>
+        {
+            var current = _settingsService.Current;
+            current.ShowTaskbarWidget = !current.ShowTaskbarWidget;
+            _settingsService.Save(current);
+        };
+        _tray.ResetWidgetPositionRequested += (_, _) =>
+        {
+            var current = _settingsService.Current;
+            current.WidgetOffsetX = null;
+            SaveWithoutRefresh(current);
+            _widget?.SetOffset(null);
+        };
+        _tray.DragModeToggleRequested += (_, _) => SetDragMode(!_tray.DragModeActive);
+        _tray.OpenSettingsRequested += (_, _) => ShowSettings();
+        _tray.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
+        _tray.RefreshRequested += async (_, _) =>
+        {
+            _lvivProvider.InvalidateCache();
+            InvalidateSchedule();
+            await RefreshAsync();
+        };
+        _tray.QuickScenarioSelected += async (_, scenario) =>
+        {
+            // Applies to the "Test mode" provider; not persisted to settings.json.
+            _settingsService.Current.MockScenario = scenario;
+            await RefreshAsync();
+        };
+
+
+        _settingsService.SettingsChanged += async (_, _) =>
+        {
+            if (_suppressSettingsRefresh)
+            {
+                return;
+            }
+
+            ApplyDisplayMode();
+            _suppressWarningToast = true;
+            InvalidateSchedule();
+            await RefreshAsync();
+        };
+
+        _timer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _timer.Tick += async (_, _) => await RefreshAsync();
+
+        _updateTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromHours(4)
+        };
+        _updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync();
+    }
+
+    public event EventHandler? ExitRequested;
+
+    public async Task StartAsync()
+    {
+        _settingsViewModel = new SettingsViewModel(_settingsService, _startupService, _currentStatus);
+
+        _tray.SetIconVisible(!_settingsService.Current.ShowTaskbarWidget);
+        _tray.Initialize(_currentStatus);
+        ApplyDisplayMode();
+        await RefreshAsync();
+        _timer.Start();
+        _updateTimer.Start();
+
+        // Pin the icon next to the ^ arrow (once), instead of the hidden overflow list.
+        if (!_settingsService.Current.ShowTaskbarWidget)
+        {
+            _ = TrayIconPromoter.PromoteOnceAsync();
+        }
+
+        _ = CheckForUpdatesAsync();
+    }
+
+    private void SaveWithoutRefresh(AppSettings settings)
+    {
+        _suppressSettingsRefresh = true;
+        try
+        {
+            _settingsService.Save(settings);
+        }
+        finally
+        {
+            _suppressSettingsRefresh = false;
+        }
+    }
+
+    /// <summary>Shows either the draggable taskbar widget or the classic notification-area icon.</summary>
+    private void ApplyDisplayMode()
+    {
+        var settings = _settingsService.Current;
+        _tray.WidgetModeActive = settings.ShowTaskbarWidget;
+
+        if (settings.ShowTaskbarWidget)
+        {
+            if (_widget is null)
+            {
+                _widget = new TaskbarWidgetWindow(settings.WidgetSizeDip, settings.WidgetOffsetX, _currentStatus);
+                _widget.Clicked += (_, _) => ShowSettings();
+                _widget.DragModeEnded += (_, _) => _tray.DragModeActive = false;
+                _widget.ContextMenuRequested += (_, _) => _tray.ShowContextMenu();
+                _widget.OffsetChanged += (_, offset) =>
+                {
+                    var current = _settingsService.Current;
+                    current.WidgetOffsetX = offset;
+                    SaveWithoutRefresh(current);
+                };
+                _widget.Show();
+            }
+
+            _tray.SetIconVisible(false);
+        }
+        else
+        {
+            if (_widget is not null)
+            {
+                _widget.Shutdown();
+                _widget = null;
+            }
+
+            _tray.DragModeActive = false;
+
+            _tray.SetIconVisible(true);
+        }
+    }
+
+    private void SetDragMode(bool enabled)
+    {
+        _tray.DragModeActive = enabled && _widget is not null;
+        _widget?.SetDragMode(_tray.DragModeActive);
+    }
+
+    private void InvalidateSchedule()
+    {
+        _generation++;
+        _lastSchedule = null;
+        _fetchTask = null;
+        _lvivProvider.InvalidateCache();
+    }
+
+    private void ShowSettings()
+    {
+        if (_settingsViewModel is null)
+        {
+            return;
+        }
+
+        if (_settingsWindow is null)
+        {
+            _settingsWindow = new SettingsWindow(_settingsViewModel)
+            {
+                ShowInTaskbar = false
+            };
+            _settingsWindow.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        _settingsWindow.WindowState = WindowState.Normal;
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        var currentVersion = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0);
+        var updated = await _updateService.CheckAndApplyUpdateAsync(AppSettings.DefaultGitHubRepository, currentVersion);
+        if (updated)
+        {
+            ExitRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        // Re-arm the timer so the next tick lands just after the next whole second (no drift = no skipped seconds).
+        var wall = DateTimeOffset.Now;
+        _timer.Interval = TimeSpan.FromMilliseconds(1000 - wall.Millisecond + 15);
+
+        var settings = _settingsService.Current;
+        IPowerScheduleProvider provider = settings.ProviderKind switch
+        {
+            ScheduleProviderKind.LvivOblenergo => _lvivProvider,
+            ScheduleProviderKind.Manual => _manualProvider,
+            _ => _mockProvider
+        };
+
+        // Whole seconds only: the countdown then decreases by exactly 1 each tick.
+        var now = new DateTimeOffset(wall.Ticks - (wall.Ticks % TimeSpan.TicksPerSecond), wall.Offset);
+
+        // The (cached) provider call may take seconds on a network fetch; never let that freeze or reorder the clock.
+        if (_fetchTask is null || _fetchTask.IsCompleted)
+        {
+            _fetchTask = FetchAsync(provider, now, _generation);
+        }
+
+        if (_fetchTask.IsCompleted)
+        {
+            await _fetchTask;
+        }
+
+        var nextStatus = _evaluator.Evaluate(_lastSchedule, now, TimeSpan.FromHours(1));
+
+        var previous = _currentStatus;
+        _currentStatus = nextStatus;
+
+        _tray.Update(nextStatus);
+        _widget?.Update(nextStatus);
+        _settingsViewModel?.UpdateLiveStatus(nextStatus);
+
+        if (_lastSchedule is null)
+        {
+            return; // still waiting for the first schedule: nothing to notify about yet
+        }
+
+        if (_hasEvaluatedOnce)
+        {
+            _notificationService.NotifyTransition(previous, nextStatus, settings);
+        }
+        else
+        {
+            _hasEvaluatedOnce = true;
+            _suppressWarningToast = true;
+        }
+
+        CheckWarnings(nextStatus, settings);
+    }
+
+    private async Task FetchAsync(IPowerScheduleProvider provider, DateTimeOffset now, int generation)
+    {
+        try
+        {
+            var schedule = await provider.GetScheduleAsync(now);
+            if (generation == _generation)
+            {
+                _lastSchedule = schedule;
+            }
+        }
+        catch
+        {
+            // Keep the previous schedule.
+        }
+    }
+
+    /// <summary>Toast for each configured "N minutes before" warning, once per outage.</summary>
+    private void CheckWarnings(PowerStatusSnapshot status, AppSettings settings)
+    {
+        var silent = _suppressWarningToast;
+        _suppressWarningToast = false;
+
+        if (status.Kind is not (PowerStatusKind.PowerOnFar or PowerStatusKind.OutageApproaching or PowerStatusKind.OutageImminent) ||
+            status.TimeUntilNextChange is not { } left ||
+            status.NextChangeAt is not { } at)
+        {
+            return;
+        }
+
+        if (at.UtcTicks != _warningsFor)
+        {
+            _warningsFor = at.UtcTicks;
+            _firedWarnings.Clear();
+        }
+
+        var crossed = settings.WarningMinutes
+            .Where(m => left <= TimeSpan.FromMinutes(m) && !_firedWarnings.Contains(m))
+            .ToList();
+        if (crossed.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var m in crossed)
+        {
+            _firedWarnings.Add(m);
+        }
+
+        if (silent || !settings.NotificationsEnabled || !settings.NotifyOnApproaching)
+        {
+            return;
+        }
+
+        var minutes = Math.Max(1, (int)Math.Ceiling(left.TotalMinutes));
+        _notificationService.ShowToast("Скоро відключення світла", $"Через {minutes} хв. {status.StatusDetail}");
+    }
+
+    public void Dispose()
+    {
+        _timer.Stop();
+        _updateTimer.Stop();
+        _widget?.Shutdown();
+        _tray.Dispose();
+        _settingsWindow?.ForceClose();
+        _httpClient.Dispose();
+    }
+}

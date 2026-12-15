@@ -1,0 +1,11 @@
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\bin\Release\net10.0\SvitloTray.Core.deps.json
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\bin\Release\net10.0\SvitloTray.Core.dll
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\bin\Release\net10.0\SvitloTray.Core.pdb
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\SvitloTray.Core.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\SvitloTray.Core.AssemblyInfoInputs.cache
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\SvitloTray.Core.AssemblyInfo.cs
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\SvitloTray.Core.csproj.CoreCompileInputs.cache
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\SvitloTray.Core.dll
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\refint\SvitloTray.Core.dll
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\SvitloTray.Core.pdb
+C:\Users\whitepc\Downloads\SvitloWidget-fixed\SvitloWidget-fixed\src\SvitloTray.Core\obj\Release\net10.0\ref\SvitloTray.Core.dll
