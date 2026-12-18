@@ -62,6 +62,10 @@ public sealed class TrayIconService : IDisposable
 
     private TextBlock? _menuTimer;
     private TextBlock? _menuTitle;
+    private System.Windows.Shapes.Ellipse? _menuDot;
+    private Border? _menuCard;
+
+    private static SolidColorBrush TintOf(Color c) => new(Color.FromArgb(34, c.R, c.G, c.B));
     private static readonly FontFamily UiFont = new("Segoe UI Variable Text, Segoe UI");
     private static readonly FontFamily DigitsFont = new("Bahnschrift SemiBold, Bahnschrift, Segoe UI Semibold, Segoe UI");
 
@@ -256,16 +260,17 @@ public sealed class TrayIconService : IDisposable
 
     private ContextMenu BuildContextMenu()
     {
+        var styles = MenuStyles.Value;
         var menu = new ContextMenu
         {
-            MinWidth = 300,
+            MinWidth = 320,
             FontFamily = UiFont,
-            Padding = new Thickness(4),
-            HasDropShadow = true
+            Style = (Style)styles["TrayMenu"]
         };
+        ApplyMenuTheme(menu);
 
         menu.Items.Add(BuildStatusHeader());
-        menu.Items.Add(new Separator());
+        menu.Items.Add(Sep());
 
         menu.Items.Add(CreateItem("\uE72C", "Оновити графік зараз", () => RefreshRequested?.Invoke(this, EventArgs.Empty)));
 
@@ -277,7 +282,7 @@ public sealed class TrayIconService : IDisposable
         AddScenarioItem(testMenu, "Демо-цикл (усі стани)", MockScenario.AcceleratedDemoCycle);
         menu.Items.Add(testMenu);
 
-        menu.Items.Add(new Separator());
+        menu.Items.Add(Sep());
 
         menu.Items.Add(CreateItem("\uE713", "Налаштування", () => OpenSettingsRequested?.Invoke(this, EventArgs.Empty)));
 
@@ -295,10 +300,47 @@ public sealed class TrayIconService : IDisposable
             menu.Items.Add(CreateItem("\uE7A7", "Скинути положення віджета", () => ResetWidgetPositionRequested?.Invoke(this, EventArgs.Empty)));
         }
 
-        menu.Items.Add(new Separator());
+        menu.Items.Add(Sep());
         menu.Items.Add(CreateItem("\uE711", "Вийти", () => ExitRequested?.Invoke(this, EventArgs.Empty)));
 
         return menu;
+    }
+
+    private static readonly Lazy<ResourceDictionary> MenuStyles = new(() => new ResourceDictionary
+    {
+        Source = new Uri("/SvitloWidget;component/Tray/MenuStyles.xaml", UriKind.Relative)
+    });
+
+    private static Separator Sep() => new() { Style = (Style)MenuStyles.Value["TraySep"] };
+
+    private static bool IsDarkAppTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int v && v == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void ApplyMenuTheme(ContextMenu menu)
+    {
+        var dark = IsDarkAppTheme();
+        static SolidColorBrush B(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        menu.Resources["MenuBg"] = dark ? B(0x2B, 0x2B, 0x2B) : B(0xFB, 0xFB, 0xFB);
+        menu.Resources["MenuFg"] = dark ? B(0xF3, 0xF3, 0xF3) : B(0x1A, 0x1A, 0x1A);
+        menu.Resources["MenuHover"] = dark ? B(0x3C, 0x3C, 0x3C) : B(0xEC, 0xEC, 0xEC);
+        menu.Resources["MenuBorder"] = dark ? B(0x45, 0x45, 0x45) : B(0xE0, 0xE0, 0xE0);
+        menu.Resources["MenuSep"] = dark ? B(0x45, 0x45, 0x45) : B(0xE3, 0xE3, 0xE3);
     }
 
     private static TextBlock Glyph(string glyph) => new()
@@ -316,7 +358,7 @@ public sealed class TrayIconService : IDisposable
         {
             Header = header,
             Icon = Glyph(glyph),
-            Padding = new Thickness(6, 8, 10, 8),
+            Style = (Style)MenuStyles.Value["TrayItem"],
             FontSize = 13
         };
 
@@ -328,19 +370,10 @@ public sealed class TrayIconService : IDisposable
         return item;
     }
 
-    private static Color StatusAccent(PowerStatusKind kind) => kind switch
-    {
-        PowerStatusKind.PowerOnFar => Color.FromRgb(0x16, 0xA3, 0x4A),
-        PowerStatusKind.OutageApproaching => Color.FromRgb(0xEA, 0xB3, 0x08),
-        PowerStatusKind.PowerOff or PowerStatusKind.OutageImminent => Color.FromRgb(0xDC, 0x26, 0x26),
-        PowerStatusKind.EmergencyOutage => Color.FromRgb(0xEA, 0x58, 0x0C),
-        _ => Color.FromRgb(0x6B, 0x72, 0x80)
-    };
-
     /// <summary>Readable (not greyed-out) status block at the top of the menu: coloured dot, title, timer and detail.</summary>
     private MenuItem BuildStatusHeader()
     {
-        var grid = new Grid { Margin = new Thickness(6, 4, 6, 4) };
+        var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -349,12 +382,13 @@ public sealed class TrayIconService : IDisposable
 
         var dot = new System.Windows.Shapes.Ellipse
         {
-            Width = 10,
-            Height = 10,
-            Fill = new SolidColorBrush(StatusAccent(_latestStatus.Kind)),
+            Width = 12,
+            Height = 12,
+            Fill = new SolidColorBrush(StatusPalette.For(_latestStatus)),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0)
+            Margin = new Thickness(0, 0, 12, 0)
         };
+        _menuDot = dot;
         Grid.SetRowSpan(dot, 2);
         grid.Children.Add(dot);
 
@@ -372,8 +406,8 @@ public sealed class TrayIconService : IDisposable
         {
             Text = _latestStatus.TimeUntilNextChange is { } left ? FormatCountdown(left) : "--:--",
             FontFamily = DigitsFont,
-            FontSize = 17,
-            Foreground = new SolidColorBrush(StatusAccent(_latestStatus.Kind)),
+            FontSize = 20,
+            Foreground = new SolidColorBrush(StatusPalette.For(_latestStatus)),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(18, 0, 0, 0)
         };
@@ -390,19 +424,30 @@ public sealed class TrayIconService : IDisposable
                 Text = _latestStatus.StatusDetail,
                 FontSize = 12,
                 Opacity = 0.7,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 190,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(0, 2, 0, 0)
             };
             Grid.SetRow(detail, 1);
             Grid.SetColumn(detail, 1);
-            Grid.SetColumnSpan(detail, 2);
             grid.Children.Add(detail);
         }
 
+        var card = new Border
+        {
+            Child = grid,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(12, 10, 14, 10),
+            Margin = new Thickness(6, 2, 6, 2),
+            Background = TintOf(StatusPalette.For(_latestStatus))
+        };
+        _menuCard = card;
+
         return new MenuItem
         {
-            Header = grid,
-            IsHitTestVisible = false,
-            Focusable = false
+            Header = card,
+            Style = (Style)MenuStyles.Value["TrayHeader"]
         };
     }
 
@@ -415,7 +460,18 @@ public sealed class TrayIconService : IDisposable
         }
 
         _menuTimer.Text = _latestStatus.TimeUntilNextChange is { } left ? FormatCountdown(left) : "--:--";
-        _menuTimer.Foreground = new SolidColorBrush(StatusAccent(_latestStatus.Kind));
+        var accent = StatusPalette.For(_latestStatus);
+        _menuTimer.Foreground = new SolidColorBrush(accent);
+        if (_menuDot is not null)
+        {
+            _menuDot.Fill = new SolidColorBrush(accent);
+        }
+
+        if (_menuCard is not null)
+        {
+            _menuCard.Background = TintOf(accent);
+        }
+
         if (_menuTitle is not null)
         {
             _menuTitle.Text = _latestStatus.StatusTitle;
@@ -424,7 +480,7 @@ public sealed class TrayIconService : IDisposable
 
     private void AddScenarioItem(MenuItem parent, string title, MockScenario scenario)
     {
-        var item = new MenuItem { Header = title, Padding = new Thickness(6, 7, 10, 7), FontSize = 13 };
+        var item = new MenuItem { Header = title, Style = (Style)MenuStyles.Value["TrayItem"], FontSize = 13 };
         item.Click += (_, _) => QuickScenarioSelected?.Invoke(this, scenario);
         parent.Items.Add(item);
     }

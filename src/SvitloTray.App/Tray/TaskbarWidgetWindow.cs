@@ -19,10 +19,12 @@ public sealed class TaskbarWidgetWindow : Window
     private const double WidthToHeight = 2.1;
 
     private readonly Grid _barGrid = new() { Height = 5, VerticalAlignment = VerticalAlignment.Top };
-    private readonly ColumnDefinition _fillColumn = new();
-    private readonly ColumnDefinition _restColumn = new();
-    private readonly Border _track = new() { CornerRadius = new CornerRadius(2.5) };
+    private readonly SolidColorBrush _fillBrush = new(Colors.Gray);
+    private readonly SolidColorBrush _textBrush = new(Colors.White);
     private readonly Border _fill = new() { CornerRadius = new CornerRadius(2.5) };
+    private string? _lastText;
+    private string? _lastTipKey;
+    private int _tick;
     private readonly TextBlock _text = new()
     {
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -81,12 +83,10 @@ public sealed class TaskbarWidgetWindow : Window
         TextOptions.SetTextFormattingMode(_text, TextFormattingMode.Display);
         TextOptions.SetTextRenderingMode(_text, TextRenderingMode.Grayscale);
 
-        _barGrid.ColumnDefinitions.Add(_fillColumn);
-        _barGrid.ColumnDefinitions.Add(_restColumn);
-        _barGrid.Children.Add(_track);
-        Grid.SetColumnSpan(_track, 2);
+        // The bar is always full width: only its colour changes (green 2h+ before the outage -> red at 0).
+        _fill.Background = _fillBrush;
+        _text.Foreground = _textBrush;
         _barGrid.Children.Add(_fill);
-        Grid.SetColumn(_fill, 0);
 
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -101,7 +101,7 @@ public sealed class TaskbarWidgetWindow : Window
 
         SourceInitialized += (_, _) => OnSourceReady();
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => Tick();
     }
 
@@ -117,7 +117,7 @@ public sealed class TaskbarWidgetWindow : Window
     public void SetDragMode(bool enabled)
     {
         _dragEnabled = enabled;
-        _dragFrame.BorderBrush = new SolidColorBrush(StatusColor(_status.Kind));
+        _dragFrame.BorderBrush = new SolidColorBrush(StatusPalette.For(_status));
         _dragFrame.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         Cursor = enabled ? Cursors.SizeWE : Cursors.Arrow;
     }
@@ -128,7 +128,7 @@ public sealed class TaskbarWidgetWindow : Window
         ApplyVisuals();
         if (_dragEnabled)
         {
-            _dragFrame.BorderBrush = new SolidColorBrush(StatusColor(_status.Kind));
+            _dragFrame.BorderBrush = new SolidColorBrush(StatusPalette.For(_status));
         }
     }
 
@@ -143,20 +143,6 @@ public sealed class TaskbarWidgetWindow : Window
         _timer.Stop();
         Close();
     }
-
-    private static Color StatusColor(PowerStatusKind kind) => kind switch
-    {
-        PowerStatusKind.PowerOnFar => Color.FromRgb(0x16, 0xA3, 0x4A),
-        PowerStatusKind.OutageApproaching => Color.FromRgb(0xEA, 0xB3, 0x08),
-        PowerStatusKind.PowerOff or PowerStatusKind.OutageImminent => Color.FromRgb(0xDC, 0x26, 0x26),
-        PowerStatusKind.EmergencyOutage => Color.FromRgb(0xEA, 0x58, 0x0C),
-        _ => Color.FromRgb(0x6B, 0x72, 0x80)
-    };
-
-    private static Color Blend(Color a, Color b, double t) => Color.FromRgb(
-        (byte)(a.R + ((b.R - a.R) * t)),
-        (byte)(a.G + ((b.G - a.G) * t)),
-        (byte)(a.B + ((b.B - a.B) * t)));
 
     private static string FormatTimer(TimeSpan span)
     {
@@ -185,21 +171,23 @@ public sealed class TaskbarWidgetWindow : Window
 
     private void ApplyVisuals()
     {
-        var accent = StatusColor(_status.Kind);
-        var top = Blend(accent, Colors.White, 0.22);
-        _fill.Background = new LinearGradientBrush(top, accent, 90);
-        _track.Background = new SolidColorBrush(_lightTheme
-            ? Color.FromArgb(70, 110, 110, 110)
-            : Color.FromArgb(95, 200, 200, 200));
+        _fillBrush.Color = StatusPalette.For(_status);
+        _textBrush.Color = _lightTheme ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White;
 
-        var progress = _status.Kind == PowerStatusKind.NoData ? 0.0 : Math.Clamp(_status.RingProgress, 0.0, 1.0);
-        _fillColumn.Width = new GridLength(progress, GridUnitType.Star);
-        _restColumn.Width = new GridLength(1.0 - progress, GridUnitType.Star);
+        var text = _status.TimeUntilNextChange is { } left ? FormatTimer(left) : "--:--";
+        if (text != _lastText)
+        {
+            _text.Text = text;
+            _lastText = text;
+        }
 
-        _text.Foreground = new SolidColorBrush(_lightTheme ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White);
-        _text.Text = _status.TimeUntilNextChange is { } left ? FormatTimer(left) : "--:--";
-
-        _root.ToolTip = TrayIconService.BuildTooltip(_status);
+        // The tooltip text is rebuilt only when the status changes or when the mouse is over the widget.
+        var tipKey = $"{_status.Kind}|{_status.StatusTitle}|{_status.NextChangeAt:O}";
+        if (tipKey != _lastTipKey || IsMouseOver)
+        {
+            _lastTipKey = tipKey;
+            _root.ToolTip = TrayIconService.BuildTooltip(_status);
+        }
     }
 
     private void OnSourceReady()
@@ -246,11 +234,14 @@ public sealed class TaskbarWidgetWindow : Window
             Show();
         }
 
-        var light = IsLightTaskbarTheme();
-        if (light != _lightTheme)
+        if (++_tick % 10 == 0)
         {
-            _lightTheme = light;
-            ApplyVisuals();
+            var light = IsLightTaskbarTheme();
+            if (light != _lightTheme)
+            {
+                _lightTheme = light;
+                ApplyVisuals();
+            }
         }
 
         Reposition();

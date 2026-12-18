@@ -38,6 +38,7 @@ public partial class App : Application
 
         _coordinator.ExitRequested += (_, _) => Shutdown();
         await _coordinator.StartAsync();
+        MemoryTrimmer.Start();
     }
 
     protected override void OnExit(ExitEventArgs e)
