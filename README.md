@@ -4,6 +4,8 @@
 
 <img width="301" height="49" alt="image" src="https://github.com/user-attachments/assets/6021b238-b4fe-425e-8589-c4593af04371" />
 
+[![Release](https://img.shields.io/github/v/release/SoloSokoL/SvitloWidget?label=release&color=blue)](https://github.com/SoloSokoL/SvitloWidget/releases)
+[![License: MIT](https://img.shields.io/badge/Ліцензія-MIT-green?logo=opensourceinitiative&logoColor=white)](LICENSE)
 [![Підтримати проєкт](https://img.shields.io/badge/Підтримати_проєкт-monobank-black?logo=monzo&logoColor=white)](https://send.monobank.ua/jar/7nC8NMSe9W)
 
 ## Можливості
@@ -85,4 +87,3 @@ Pull request-и та issue вітаються. Якщо знайшли поми�
 ## Ліцензія
 
 Проєкт поширюється за ліцензією [MIT](LICENSE): код можна вільно використовувати, змінювати й поширювати, зберігаючи згадку про автора.
-
