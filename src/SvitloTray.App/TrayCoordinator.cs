@@ -73,7 +73,7 @@ public sealed class TrayCoordinator : IDisposable
         {
             Timeout = TimeSpan.FromSeconds(10)
         };
-        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("SvitloWidget/1.0");
+        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("SvitloWidget/1.1.1");
 
         _lvivProvider = new LvivOblenergoScheduleProvider(
             _httpClient,
