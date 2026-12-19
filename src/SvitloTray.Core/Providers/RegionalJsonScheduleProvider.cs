@@ -33,7 +33,7 @@ public sealed class RegionalJsonScheduleProvider : IPowerScheduleProvider
 
     public async Task<ScheduleSnapshot> GetScheduleAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
-        var group = _groupAccessor();
+        var group = _region.NormalizeGroup(_groupAccessor());
         var interval = _intervalAccessor();
         bool Fresh() => _cached is not null && string.Equals(_cachedGroup, group, StringComparison.OrdinalIgnoreCase) && (now - _lastFetch) < interval;
 
@@ -45,7 +45,7 @@ public sealed class RegionalJsonScheduleProvider : IPowerScheduleProvider
             if (Fresh()) return _cached!;
             try
             {
-                var url = $"{OutageRegion.BaseUrl}{_region.JsonFile}?_={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+                var url = $"{_region.Url}?_={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
                 request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
                 using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -59,12 +59,14 @@ public sealed class RegionalJsonScheduleProvider : IPowerScheduleProvider
             }
             catch when (_cached is not null && string.Equals(_cachedGroup, group, StringComparison.OrdinalIgnoreCase))
             {
+                _lastFetch = now - interval + TimeSpan.FromSeconds(15);
                 return _cached;
             }
             catch
             {
                 _lastFetch = now - interval + TimeSpan.FromSeconds(15);
-                return new ScheduleSnapshot($"{_region.Name} (помилка оновлення, група {group})", now, []);
+                // No schedule at all: let the caller keep showing "loading" instead of a fake "power is on".
+                throw;
             }
         }
         finally

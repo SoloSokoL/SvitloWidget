@@ -63,7 +63,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _settingsService = settingsService;
         _startupService = startupService;
 
-        GroupOptions = LvivOblenergoHtmlParser.SupportedGroups;
+        UpdateGroupOptions();
 
         SaveCommand = new RelayCommand(_ => Save());
         AddWarningCommand = new RelayCommand(_ => AddWarning());
@@ -119,7 +119,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
-    public IReadOnlyList<string> GroupOptions { get; }
+    /// <summary>Queue names of the selected source (differs between operators).</summary>
+    public ObservableCollection<string> GroupOptions { get; } = [];
     public IReadOnlyList<OutageRegion> SourceOptions { get; } = OutageRegion.All;
 
     public double LiveCountdownSize
@@ -132,7 +133,27 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public string SourceId
     {
         get => _sourceId;
-        set => SetField(ref _sourceId, value);
+        set
+        {
+            if (SetField(ref _sourceId, value))
+            {
+                UpdateGroupOptions();
+            }
+        }
+    }
+
+    private void UpdateGroupOptions()
+    {
+        var region = OutageRegion.Find(_sourceId);
+        var keep = region.NormalizeGroup(_lvivQueueGroup);
+        GroupOptions.Clear();
+        foreach (var g in region.Groups)
+        {
+            GroupOptions.Add(g);
+        }
+
+        _lvivQueueGroup = keep;
+        OnPropertyChanged(nameof(LvivQueueGroup));
     }
     public ICommand SaveCommand { get; }
     public ICommand AddWarningCommand { get; }
@@ -150,7 +171,14 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public string LvivQueueGroup
     {
         get => _lvivQueueGroup;
-        set => SetField(ref _lvivQueueGroup, value);
+        set
+        {
+            // ComboBox pushes null while its items are being replaced: ignore it.
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                SetField(ref _lvivQueueGroup, OutageRegion.Find(_sourceId).NormalizeGroup(value));
+            }
+        }
     }
 
     public int RefreshIntervalSeconds
@@ -265,7 +293,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             ProviderKind = ScheduleProviderKind.LvivOblenergo,
             SourceId = SourceId,
-            LvivQueueGroup = string.IsNullOrWhiteSpace(LvivQueueGroup) ? "1.1" : LvivQueueGroup,
+            LvivQueueGroup = OutageRegion.Find(SourceId).NormalizeGroup(LvivQueueGroup),
             RefreshIntervalSeconds = RefreshIntervalSeconds,
             MockScenario = current.MockScenario,
             WarningMinutes = Warnings.OrderByDescending(m => m).ToList(),

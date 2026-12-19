@@ -42,6 +42,7 @@ public sealed class TrayCoordinator : IDisposable
     private TaskbarWidgetWindow? _widget;
     private ScheduleSnapshot? _lastSchedule;
     private Task? _fetchTask;
+    private DateTimeOffset _nextFetchCheck = DateTimeOffset.MinValue;
     private int _generation;
     private bool _suppressWarningToast = true;
     private long _warningsFor;
@@ -69,11 +70,19 @@ public sealed class TrayCoordinator : IDisposable
 
         _renderer = renderer;
 
-        _httpClient = new HttpClient
+        // Short-lived pooled connections: an idle keep-alive socket + buffers would stay resident for hours otherwise.
+        _httpClient = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(20),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            MaxConnectionsPerServer = 2
+        })
         {
             Timeout = TimeSpan.FromSeconds(10)
         };
-        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("SvitloWidget/1.1.1");
+        var appVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1";
+        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"SvitloWidget/{appVersion}");
 
         _lvivProvider = new LvivOblenergoScheduleProvider(
             _httpClient,
@@ -101,8 +110,15 @@ public sealed class TrayCoordinator : IDisposable
         _tray.RefreshRequested += async (_, _) =>
         {
             InvalidateProviders();
-            InvalidateSchedule();
-            await RefreshAsync();
+            try
+            {
+                InvalidateSchedule();
+                await RefreshAsync();
+            }
+            catch
+            {
+                // async void: never let it crash the app.
+            }
         };
 
         _settingsService.SettingsChanged += async (_, _) =>
@@ -112,11 +128,18 @@ public sealed class TrayCoordinator : IDisposable
                 return;
             }
 
-            ApplyUpdateSetting(checkNow: true);
-            ApplyDisplayMode();
-            _suppressWarningToast = true;
-            InvalidateSchedule();
-            await RefreshAsync();
+            try
+            {
+                ApplyUpdateSetting(checkNow: true);
+                ApplyDisplayMode();
+                _suppressWarningToast = true;
+                InvalidateSchedule();
+                await RefreshAsync();
+            }
+            catch
+            {
+                // async void: an exception here would crash the whole app.
+            }
         };
 
         // Send priority: the 1-second clock must never wait behind rendering/input (default Background priority did).
@@ -299,7 +322,7 @@ public sealed class TrayCoordinator : IDisposable
     private IPowerScheduleProvider GetProvider(AppSettings settings)
     {
         var region = OutageRegion.Find(settings.SourceId);
-        if (region.JsonFile is null) return _lvivProvider;
+        if (region.Url is null) return _lvivProvider;
 
         if (!_regionProviders.TryGetValue(region.Id, out var provider))
         {
@@ -410,8 +433,10 @@ public sealed class TrayCoordinator : IDisposable
         var now = ClockHelper.WholeSecond(wall);
 
         // The (cached) provider call may take seconds on a network fetch; never let that freeze or reorder the clock.
-        if (_fetchTask is null || _fetchTask.IsCompleted)
+        // Providers cache by the refresh interval themselves; polling them every second only allocates tasks.
+        if (_fetchTask is null || (_fetchTask.IsCompleted && now >= _nextFetchCheck))
         {
+            _nextFetchCheck = now.AddSeconds(_lastSchedule is null ? 3 : 10);
             _fetchTask = FetchAsync(provider, now, _generation);
         }
 

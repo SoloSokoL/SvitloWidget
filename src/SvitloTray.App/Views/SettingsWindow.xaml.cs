@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using SvitloTray.App.ViewModels;
@@ -18,6 +20,19 @@ public partial class SettingsWindow : Window
         ShowInTaskbar = false;
         _viewModel = viewModel;
         viewModel.Saved += OnSaved;
+
+        // Drop-down popups live in their own window: give them the same (opaque) colour as this window.
+        Loaded += (_, _) =>
+        {
+            if (Background is SolidColorBrush { Color.A: 255 } bg)
+            {
+                Resources["PopupBg"] = bg;
+            }
+            else if (Foreground is SolidColorBrush { Color: var fg } && (fg.R + fg.G + fg.B) / 3 > 140)
+            {
+                Resources["PopupBg"] = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B)); // dark theme fallback
+            }
+        };
         IsVisibleChanged += (_, e) =>
         {
             if (e.NewValue is true)
@@ -118,4 +133,16 @@ public partial class SettingsWindow : Window
     {
         ExitRequested?.Invoke(this, EventArgs.Empty);
     }
+}
+
+/// <summary>Subtracts a constant from a width (popup keeps the width of its combo box minus the shadow margin).</summary>
+public sealed class SubtractConverter : IValueConverter
+{
+    public double Amount { get; set; }
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is double d ? Math.Max(0, d - Amount) : 0d;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
 }

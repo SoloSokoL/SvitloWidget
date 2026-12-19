@@ -81,13 +81,15 @@ public sealed class LvivOblenergoScheduleProvider : IPowerScheduleProvider
             }
             catch when (_cachedSnapshot is not null && string.Equals(_cachedGroup, group, StringComparison.OrdinalIgnoreCase))
             {
+                _lastFetchAt = now - interval + TimeSpan.FromSeconds(15);
                 // Keep showing the last known schedule if a transient network error occurs.
                 return _cachedSnapshot;
             }
             catch
             {
                 _lastFetchAt = now - interval + TimeSpan.FromSeconds(15);
-                return new ScheduleSnapshot($"Львівобленерго (помилка оновлення, група {group})", now, []);
+                // No schedule at all: let the caller keep showing "loading" instead of a fake "power is on".
+                throw;
             }
         }
         finally
