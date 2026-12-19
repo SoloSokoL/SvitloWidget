@@ -112,13 +112,16 @@ public sealed class TrayIconRenderer
         dc.DrawEllipse(brush, null, new Point(cx, s * 0.69), w * 0.62, w * 0.62);
     }
 
+    private static readonly Typeface QuestionTypeface =
+        new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
     private static void DrawQuestionMark(DrawingContext dc, Brush brush, double s)
     {
         var text = new FormattedText(
             "?",
             CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+            QuestionTypeface,
             s * 0.55,
             brush,
             1.0);

@@ -49,7 +49,6 @@ public sealed class TrayIconService : IDisposable
     public event EventHandler? OpenSettingsRequested;
     public event EventHandler? ExitRequested;
     public event EventHandler? RefreshRequested;
-    public event EventHandler<MockScenario>? QuickScenarioSelected;
     public event EventHandler? DisplayModeToggleRequested;
     public event EventHandler? ResetWidgetPositionRequested;
     public event EventHandler? DragModeToggleRequested;
@@ -274,14 +273,6 @@ public sealed class TrayIconService : IDisposable
 
         menu.Items.Add(CreateItem("\uE72C", "Оновити графік зараз", () => RefreshRequested?.Invoke(this, EventArgs.Empty)));
 
-        var testMenu = CreateItem("\uE945", "Тестовий режим", null);
-        AddScenarioItem(testMenu, "Світло є (далеко)", MockScenario.PowerOnFar);
-        AddScenarioItem(testMenu, "Відключення наближається", MockScenario.OutageApproaching);
-        AddScenarioItem(testMenu, "Світла немає", MockScenario.PowerOff);
-        AddScenarioItem(testMenu, "Аварійне відключення", MockScenario.EmergencyOutage);
-        AddScenarioItem(testMenu, "Демо-цикл (усі стани)", MockScenario.AcceleratedDemoCycle);
-        menu.Items.Add(testMenu);
-
         menu.Items.Add(Sep());
 
         menu.Items.Add(CreateItem("\uE713", "Налаштування", () => OpenSettingsRequested?.Invoke(this, EventArgs.Empty)));
@@ -389,6 +380,12 @@ public sealed class TrayIconService : IDisposable
             Margin = new Thickness(0, 0, 12, 0)
         };
         _menuDot = dot;
+        dot.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1.0, 0.35, TimeSpan.FromMilliseconds(1100))
+        {
+            AutoReverse = true,
+            RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
+            EasingFunction = new System.Windows.Media.Animation.SineEase()
+        });
         Grid.SetRowSpan(dot, 2);
         grid.Children.Add(dot);
 
@@ -476,13 +473,6 @@ public sealed class TrayIconService : IDisposable
         {
             _menuTitle.Text = _latestStatus.StatusTitle;
         }
-    }
-
-    private void AddScenarioItem(MenuItem parent, string title, MockScenario scenario)
-    {
-        var item = new MenuItem { Header = title, Style = (Style)MenuStyles.Value["TrayItem"], FontSize = 13 };
-        item.Click += (_, _) => QuickScenarioSelected?.Invoke(this, scenario);
-        parent.Items.Add(item);
     }
 
     public void Dispose()

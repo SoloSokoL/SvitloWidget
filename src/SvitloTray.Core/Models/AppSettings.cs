@@ -58,6 +58,9 @@ public sealed class AppSettings
 
     public bool StartWithWindows { get; set; } = false;
 
+    /// <summary>Checks GitHub Releases periodically and installs updates silently. On by default.</summary>
+    public bool AutoUpdateEnabled { get; set; } = true;
+
     /// <summary>GitHub repository used for automatic updates (fixed, not user-configurable).</summary>
     public const string DefaultGitHubRepository = "SoloSokoL/SvitloWidget";
 

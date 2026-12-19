@@ -26,8 +26,6 @@ public sealed class TrayCoordinator : IDisposable
     private readonly IPowerStateEvaluator _evaluator;
     private readonly TrayIconService _tray;
     private readonly TrayIconRenderer _renderer;
-    private readonly MockScheduleProvider _mockProvider;
-    private readonly ManualScheduleProvider _manualProvider;
     private readonly LvivOblenergoScheduleProvider _lvivProvider;
     private readonly IAppUpdateService _updateService;
     private readonly HttpClient _httpClient;
@@ -67,10 +65,6 @@ public sealed class TrayCoordinator : IDisposable
         };
         _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("SvitloWidget/1.0");
 
-        _mockProvider = new MockScheduleProvider(() => _settingsService.Current.MockScenario);
-        _manualProvider = new ManualScheduleProvider(
-            () => _settingsService.Current.ManualOutages,
-            () => _settingsService.Current.ManualEmergencyActive);
         _lvivProvider = new LvivOblenergoScheduleProvider(
             _httpClient,
             () => _settingsService.Current.LvivQueueGroup,
@@ -100,13 +94,6 @@ public sealed class TrayCoordinator : IDisposable
             InvalidateSchedule();
             await RefreshAsync();
         };
-        _tray.QuickScenarioSelected += async (_, scenario) =>
-        {
-            // Applies to the "Test mode" provider; not persisted to settings.json.
-            _settingsService.Current.MockScenario = scenario;
-            await RefreshAsync();
-        };
-
 
         _settingsService.SettingsChanged += async (_, _) =>
         {
@@ -115,6 +102,7 @@ public sealed class TrayCoordinator : IDisposable
                 return;
             }
 
+            ApplyUpdateSetting(checkNow: true);
             ApplyDisplayMode();
             _suppressWarningToast = true;
             InvalidateSchedule();
@@ -145,7 +133,7 @@ public sealed class TrayCoordinator : IDisposable
         ApplyDisplayMode();
         await RefreshAsync();
         _timer.Start();
-        _updateTimer.Start();
+        ApplyUpdateSetting(checkNow: false);
 
         // Pin the icon next to the ^ arrow (once), instead of the hidden overflow list.
         if (!_settingsService.Current.ShowTaskbarWidget)
@@ -231,11 +219,26 @@ public sealed class TrayCoordinator : IDisposable
 
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_settingsViewModel)
+            // Created on demand and destroyed when hidden: a hidden WPF window keeps tens of MB resident.
+            _settingsViewModel.LoadFromSettings();
+            var window = new SettingsWindow(_settingsViewModel)
             {
                 ShowInTaskbar = false
             };
-            _settingsWindow.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
+            _settingsWindow = window;
+            window.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
+            window.IsVisibleChanged += (_, e) =>
+            {
+                if (e.NewValue is false && ReferenceEquals(_settingsWindow, window))
+                {
+                    _settingsWindow = null;
+                    Application.Current.Dispatcher.BeginInvoke(() =>
+                    {
+                        window.ForceClose();
+                        MemoryTrimmer.RequestTrim();
+                    });
+                }
+            };
         }
 
         _settingsWindow.WindowState = WindowState.Normal;
@@ -243,8 +246,33 @@ public sealed class TrayCoordinator : IDisposable
         _settingsWindow.Activate();
     }
 
+    /// <summary>Starts or stops the periodic update check according to the user's setting.</summary>
+    private void ApplyUpdateSetting(bool checkNow)
+    {
+        if (_settingsService.Current.AutoUpdateEnabled)
+        {
+            if (!_updateTimer.IsEnabled)
+            {
+                _updateTimer.Start();
+                if (checkNow)
+                {
+                    _ = CheckForUpdatesAsync();
+                }
+            }
+        }
+        else
+        {
+            _updateTimer.Stop();
+        }
+    }
+
     private async Task CheckForUpdatesAsync()
     {
+        if (!_settingsService.Current.AutoUpdateEnabled)
+        {
+            return;
+        }
+
         var currentVersion = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0);
         var updated = await _updateService.CheckAndApplyUpdateAsync(AppSettings.DefaultGitHubRepository, currentVersion);
         if (updated)
@@ -260,12 +288,7 @@ public sealed class TrayCoordinator : IDisposable
         _timer.Interval = TimeSpan.FromMilliseconds(1000 - wall.Millisecond + 15);
 
         var settings = _settingsService.Current;
-        IPowerScheduleProvider provider = settings.ProviderKind switch
-        {
-            ScheduleProviderKind.LvivOblenergo => _lvivProvider,
-            ScheduleProviderKind.Manual => _manualProvider,
-            _ => _mockProvider
-        };
+        IPowerScheduleProvider provider = _lvivProvider;
 
         // Whole seconds only: the countdown then decreases by exactly 1 each tick.
         var now = new DateTimeOffset(wall.Ticks - (wall.Ticks % TimeSpan.TicksPerSecond), wall.Offset);

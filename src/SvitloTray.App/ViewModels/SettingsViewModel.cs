@@ -39,15 +39,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private readonly ISettingsService _settingsService;
     private readonly IStartupService _startupService;
 
-    private ScheduleProviderKind _providerKind;
     private string _lvivQueueGroup = "1.1";
     private int _refreshIntervalSeconds = 120;
-    private MockScenario _mockScenario;
     private string _newWarningText = string.Empty;
     private bool _notificationsEnabled;
     private bool _startWithWindows;
-    private bool _manualEmergencyActive;
-    private string _manualScheduleText = string.Empty;
+    private bool _autoUpdateEnabled = true;
 
     private string _liveStatusTitle = "Оновлення...";
     private string _liveStatusDetail = string.Empty;
@@ -62,23 +59,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _settingsService = settingsService;
         _startupService = startupService;
 
-        ProviderOptions =
-        [
-            new(ScheduleProviderKind.LvivOblenergo, "Львівобленерго (poweron.loe.lviv.ua)"),
-            new(ScheduleProviderKind.Mock, "Тестовий режим (фіктивні графіки)"),
-            new(ScheduleProviderKind.Manual, "Ручний графік")
-        ];
-
         GroupOptions = LvivOblenergoHtmlParser.SupportedGroups;
-
-        ScenarioOptions =
-        [
-            new(MockScenario.PowerOnFar, "Світло є (відключення далеко)"),
-            new(MockScenario.OutageApproaching, "Відключення наближається (15 хв)"),
-            new(MockScenario.PowerOff, "Світла немає (за графіком)"),
-            new(MockScenario.EmergencyOutage, "Аварійне відключення"),
-            new(MockScenario.AcceleratedDemoCycle, "Демо-цикл (усі стани за 40 сек)")
-        ];
 
         SaveCommand = new RelayCommand(_ => Save());
         AddWarningCommand = new RelayCommand(_ => AddWarning());
@@ -97,9 +78,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? Saved;
 
-    public IReadOnlyList<OptionItem<ScheduleProviderKind>> ProviderOptions { get; }
     public IReadOnlyList<string> GroupOptions { get; }
-    public IReadOnlyList<OptionItem<MockScenario>> ScenarioOptions { get; }
     public ICommand SaveCommand { get; }
     public ICommand AddWarningCommand { get; }
     public ICommand RemoveWarningCommand { get; }
@@ -113,24 +92,6 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         set => SetField(ref _newWarningText, value);
     }
 
-    public ScheduleProviderKind ProviderKind
-    {
-        get => _providerKind;
-        set
-        {
-            if (SetField(ref _providerKind, value))
-            {
-                OnPropertyChanged(nameof(IsLvivMode));
-                OnPropertyChanged(nameof(IsMockMode));
-                OnPropertyChanged(nameof(IsManualMode));
-            }
-        }
-    }
-
-    public bool IsLvivMode => ProviderKind == ScheduleProviderKind.LvivOblenergo;
-    public bool IsMockMode => ProviderKind == ScheduleProviderKind.Mock;
-    public bool IsManualMode => ProviderKind == ScheduleProviderKind.Manual;
-
     public string LvivQueueGroup
     {
         get => _lvivQueueGroup;
@@ -143,34 +104,22 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         set => SetField(ref _refreshIntervalSeconds, Math.Clamp(value, 30, 3600));
     }
 
-    public MockScenario MockScenario
-    {
-        get => _mockScenario;
-        set => SetField(ref _mockScenario, value);
-    }
-
     public bool NotificationsEnabled
     {
         get => _notificationsEnabled;
         set => SetField(ref _notificationsEnabled, value);
     }
 
+    public bool AutoUpdateEnabled
+    {
+        get => _autoUpdateEnabled;
+        set => SetField(ref _autoUpdateEnabled, value);
+    }
+
     public bool StartWithWindows
     {
         get => _startWithWindows;
         set => SetField(ref _startWithWindows, value);
-    }
-
-    public bool ManualEmergencyActive
-    {
-        get => _manualEmergencyActive;
-        set => SetField(ref _manualEmergencyActive, value);
-    }
-
-    public string ManualScheduleText
-    {
-        get => _manualScheduleText;
-        set => SetField(ref _manualScheduleText, value);
     }
 
     public string LiveStatusTitle
@@ -200,10 +149,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public void LoadFromSettings()
     {
         var current = _settingsService.Current;
-        ProviderKind = current.ProviderKind;
         LvivQueueGroup = current.LvivQueueGroup;
         RefreshIntervalSeconds = current.RefreshIntervalSeconds;
-        MockScenario = current.MockScenario;
         Warnings.Clear();
         foreach (var m in current.WarningMinutes.OrderByDescending(m => m))
         {
@@ -211,11 +158,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
 
         NotificationsEnabled = current.NotificationsEnabled;
+        AutoUpdateEnabled = current.AutoUpdateEnabled;
         StartWithWindows = _startupService.IsEnabled() || current.StartWithWindows;
-        ManualEmergencyActive = current.ManualEmergencyActive;
-        ManualScheduleText = string.Join(
-            Environment.NewLine,
-            current.ManualOutages.Select(o => $"{o.StartTime}-{o.EndTime}"));
     }
 
     public void UpdateLiveStatus(PowerStatusSnapshot status)
@@ -262,10 +206,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         var current = _settingsService.Current;
         var updated = new AppSettings
         {
-            ProviderKind = ProviderKind,
+            ProviderKind = ScheduleProviderKind.LvivOblenergo,
             LvivQueueGroup = string.IsNullOrWhiteSpace(LvivQueueGroup) ? "1.1" : LvivQueueGroup,
             RefreshIntervalSeconds = RefreshIntervalSeconds,
-            MockScenario = MockScenario,
+            MockScenario = current.MockScenario,
             WarningMinutes = Warnings.OrderByDescending(m => m).ToList(),
             NotificationsEnabled = NotificationsEnabled,
             NotifyOnApproaching = current.NotifyOnApproaching,
@@ -273,8 +217,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             NotifyOnPowerRestored = current.NotifyOnPowerRestored,
             NotifyOnEmergency = current.NotifyOnEmergency,
             StartWithWindows = StartWithWindows,
-            ManualEmergencyActive = ManualEmergencyActive,
-            ManualOutages = ParseManualOutages(ManualScheduleText),
+            AutoUpdateEnabled = AutoUpdateEnabled,
+            ManualEmergencyActive = current.ManualEmergencyActive,
+            ManualOutages = current.ManualOutages,
             ShowTaskbarWidget = current.ShowTaskbarWidget,
             WidgetSizeDip = current.WidgetSizeDip,
             WidgetOffsetX = current.WidgetOffsetX
@@ -283,28 +228,6 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _startupService.SetEnabled(StartWithWindows);
         _settingsService.Save(updated);
         Saved?.Invoke(this, EventArgs.Empty);
-    }
-
-    private static List<ManualOutageEntry> ParseManualOutages(string raw)
-    {
-        var list = new List<ManualOutageEntry>();
-        var lines = raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var line in lines)
-        {
-            var parts = line.Split(['-', '–'], StringSplitOptions.TrimEntries);
-            if (parts.Length == 2 &&
-                TimeOnly.TryParse(parts[0], out var start) &&
-                TimeOnly.TryParse(parts[1], out var end))
-            {
-                list.Add(new ManualOutageEntry
-                {
-                    StartTime = start.ToString("HH:mm"),
-                    EndTime = end.ToString("HH:mm")
-                });
-            }
-        }
-
-        return list;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

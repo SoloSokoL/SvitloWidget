@@ -1,11 +1,14 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using SvitloTray.App.ViewModels;
 
 namespace SvitloTray.App.Views;
 
 public partial class SettingsWindow : Window
 {
+    private readonly SettingsViewModel _viewModel;
     private bool _allowClose;
 
     public SettingsWindow(SettingsViewModel viewModel)
@@ -13,10 +16,52 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         ShowInTaskbar = false;
-        viewModel.Saved += (_, _) => Hide();
+        _viewModel = viewModel;
+        viewModel.Saved += OnSaved;
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                PlayEntranceAnimation();
+            }
+        };
+    }
+
+    /// <summary>Cascade: each block fades in and slides up slightly, one after another.</summary>
+    private void PlayEntranceAnimation()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        for (var i = 0; i < RootPanel.Children.Count; i++)
+        {
+            if (RootPanel.Children[i] is not UIElement element)
+            {
+                continue;
+            }
+
+            var shift = new TranslateTransform(0, 16);
+            element.RenderTransform = shift;
+            element.Opacity = 0;
+            var delay = TimeSpan.FromMilliseconds(35 * i);
+
+            element.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { BeginTime = delay });
+            shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, TimeSpan.FromMilliseconds(340))
+            {
+                BeginTime = delay,
+                EasingFunction = ease
+            });
+        }
     }
 
     public event EventHandler? ExitRequested;
+
+    private void OnSaved(object? sender, EventArgs e) => Hide();
+
+    protected override void OnClosed(EventArgs e)
+    {
+        // The view model outlives the window: drop the handler so the closed window can be collected.
+        _viewModel.Saved -= OnSaved;
+        base.OnClosed(e);
+    }
 
     public void ForceClose()
     {
