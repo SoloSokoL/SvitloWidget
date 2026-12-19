@@ -15,6 +15,7 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        NativeMethods.DisablePowerThrottling();
 
         _singleInstanceMutex = new Mutex(initiallyOwned: true, "SvitloWidget_SingleInstance_Mutex", out var isNewInstance);
         if (!isNewInstance)

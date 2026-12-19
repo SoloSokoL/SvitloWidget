@@ -25,6 +25,13 @@ public sealed class TaskbarWidgetWindow : Window
     private string? _lastText;
     private string? _lastTipKey;
     private int _tick;
+    private long _lastSecond = long.MinValue;
+    private bool _selfClock = true;
+    private int _baseX;
+    private int _baseY;
+    private int _shakeX;
+    private int _shakeY;
+    private BlastOverlayWindow? _blast;
     private readonly TextBlock _text = new()
     {
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -101,7 +108,9 @@ public sealed class TaskbarWidgetWindow : Window
 
         SourceInitialized += (_, _) => OnSourceReady();
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        // Send priority + wall-clock based re-arming: the countdown is never starved by rendering/input work
+        // (the default Background priority is what made seconds stall) and never drifts.
+        _timer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => Tick();
     }
 
@@ -138,9 +147,90 @@ public sealed class TaskbarWidgetWindow : Window
         Reposition();
     }
 
+    /// <summary>
+    /// true (default): the widget derives the countdown from the wall clock itself, so it keeps ticking even if the
+    /// coordinator is busy. false: the countdown is taken from the status as given (demo mode).
+    /// </summary>
+    public void SetSelfClock(bool enabled)
+    {
+        _selfClock = enabled;
+        RefreshText();
+    }
+
+    /// <summary>Explosion rings/sparks around the widget plus a short vibration of the widget itself.</summary>
+    public void PlayBlast()
+    {
+        if (_hwnd == IntPtr.Zero || !IsVisible || _blast is not null || _dragging)
+        {
+            return;
+        }
+
+        if (!NativeMethods.GetWindowRect(_hwnd, out var r))
+        {
+            return;
+        }
+
+        _baseX = r.Left;
+        _baseY = r.Top;
+
+        var overlay = new BlastOverlayWindow(
+            Width, Height, Scale, (r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2, ShakeFrame, () => { });
+        _blast = overlay;
+        overlay.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_blast, overlay))
+            {
+                _blast = null;
+            }
+
+            ResetShake();
+        };
+        overlay.Show();
+    }
+
+    private void ShakeFrame(double t)
+    {
+        const double duration = 0.8;
+        if (_hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (t >= duration)
+        {
+            if (_shakeX != 0 || _shakeY != 0)
+            {
+                ResetShake();
+            }
+
+            return;
+        }
+
+        var decay = Math.Pow(1 - (t / duration), 2);
+        var amp = 4.0 * Scale;
+        _shakeX = (int)Math.Round(amp * decay * Math.Sin(t * 2 * Math.PI * 24));
+        _shakeY = (int)Math.Round(amp * 0.55 * decay * Math.Sin((t * 2 * Math.PI * 33) + 1.3));
+        NativeMethods.SetWindowPos(
+            _hwnd, IntPtr.Zero, _baseX + _shakeX, _baseY + _shakeY, 0, 0,
+            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+    }
+
+    private void ResetShake()
+    {
+        _shakeX = 0;
+        _shakeY = 0;
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.SetWindowPos(
+                _hwnd, IntPtr.Zero, _baseX, _baseY, 0, 0,
+                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+        }
+    }
+
     public void Shutdown()
     {
         _timer.Stop();
+        _blast?.Close();
         Close();
     }
 
@@ -174,12 +264,7 @@ public sealed class TaskbarWidgetWindow : Window
         _fillBrush.Color = StatusPalette.For(_status);
         _textBrush.Color = _lightTheme ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White;
 
-        var text = _status.TimeUntilNextChange is { } left ? FormatTimer(left) : "--:--";
-        if (text != _lastText)
-        {
-            _text.Text = text;
-            _lastText = text;
-        }
+        RefreshText();
 
         // The tooltip text is rebuilt only when the status changes or when the mouse is over the widget.
         var tipKey = $"{_status.Kind}|{_status.StatusTitle}|{_status.NextChangeAt:O}";
@@ -187,6 +272,26 @@ public sealed class TaskbarWidgetWindow : Window
         {
             _lastTipKey = tipKey;
             _root.ToolTip = TrayIconService.BuildTooltip(_status);
+        }
+    }
+
+    private TimeSpan? CurrentLeft()
+    {
+        if (_selfClock && _status.Kind != PowerStatusKind.NoData && _status.NextChangeAt is { } at)
+        {
+            return at - ClockHelper.WholeSecond(DateTimeOffset.Now);
+        }
+
+        return _status.TimeUntilNextChange;
+    }
+
+    private void RefreshText()
+    {
+        var text = CurrentLeft() is { } left ? FormatTimer(left) : "--:--";
+        if (text != _lastText)
+        {
+            _text.Text = text;
+            _lastText = text;
         }
     }
 
@@ -212,10 +317,20 @@ public sealed class TaskbarWidgetWindow : Window
 
     private void Tick()
     {
-        if (_dragging)
+        var wall = DateTimeOffset.Now;
+        _timer.Interval = ClockHelper.UntilNextSecond(wall);
+
+        // The countdown text is refreshed on every wake-up, independent of the coordinator.
+        RefreshText();
+
+        // Heavy work (taskbar lookup, z-order, theme) at most once per second, even if the timer fires twice.
+        var second = ClockHelper.WholeSecond(wall).Ticks / TimeSpan.TicksPerSecond;
+        if (second == _lastSecond || _dragging)
         {
             return;
         }
+
+        _lastSecond = second;
 
         // Hide above full-screen apps / games / presentations (the taskbar is hidden there too).
         var hide = NativeMethods.SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
@@ -288,8 +403,11 @@ public sealed class TaskbarWidgetWindow : Window
         x = Math.Clamp(x, tb.Left, Math.Max(tb.Left, tb.Right - w));
         var y = tb.Top + ((tb.Bottom - tb.Top) - h) / 2;
 
+        _baseX = x;
+        _baseY = y;
+
         // Re-asserting HWND_TOPMOST keeps the widget above the taskbar after it has been clicked.
-        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, x, y, w, h, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, x + _shakeX, y + _shakeY, w, h, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
         EnsureAboveTaskbar();
     }
 

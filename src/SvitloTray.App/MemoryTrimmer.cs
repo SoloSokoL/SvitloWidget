@@ -22,7 +22,7 @@ internal static class MemoryTrimmer
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(15) };
         _timer.Tick += (_, _) =>
         {
-            Trim();
+            _ = Task.Run(Trim);
             _timer!.Interval = TimeSpan.FromMinutes(5);
         };
         _timer.Start();
@@ -41,7 +41,7 @@ internal static class MemoryTrimmer
     private static void OnDemandTick(object? sender, EventArgs e)
     {
         _onDemandTimer?.Stop();
-        Trim();
+        _ = Task.Run(Trim);
     }
 
     private static void Trim()

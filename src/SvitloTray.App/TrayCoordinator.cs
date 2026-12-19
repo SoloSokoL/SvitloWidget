@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http;
 using System.Reflection;
 using System.Windows;
@@ -44,6 +45,14 @@ public sealed class TrayCoordinator : IDisposable
     private bool _suppressWarningToast = true;
     private long _warningsFor;
     private readonly HashSet<int> _firedWarnings = [];
+
+    // Test mode (looping 8 h -> 0 animation).
+    private bool _demoActive;
+    private DispatcherTimer? _demoTimer;
+    private readonly Stopwatch _demoClock = new();
+    private int _demoCycle;
+    private bool _demoBlasted;
+    private long _demoLastSlowUpdate;
 
     public TrayCoordinator(
         ISettingsService settingsService,
@@ -109,11 +118,22 @@ public sealed class TrayCoordinator : IDisposable
             await RefreshAsync();
         };
 
-        _timer = new DispatcherTimer
+        // Send priority: the 1-second clock must never wait behind rendering/input (default Background priority did).
+        _timer = new DispatcherTimer(DispatcherPriority.Send)
         {
             Interval = TimeSpan.FromSeconds(1)
         };
-        _timer.Tick += async (_, _) => await RefreshAsync();
+        _timer.Tick += async (_, _) =>
+        {
+            try
+            {
+                await RefreshAsync();
+            }
+            catch
+            {
+                // A failed tick must never stop the clock; the next tick is already armed.
+            }
+        };
 
         _updateTimer = new DispatcherTimer
         {
@@ -127,6 +147,7 @@ public sealed class TrayCoordinator : IDisposable
     public async Task StartAsync()
     {
         _settingsViewModel = new SettingsViewModel(_settingsService, _startupService, _currentStatus);
+        _settingsViewModel.DemoRequested += (_, on) => SetDemo(on);
 
         _tray.SetIconVisible(!_settingsService.Current.ShowTaskbarWidget);
         _tray.Initialize(_currentStatus);
@@ -177,6 +198,7 @@ public sealed class TrayCoordinator : IDisposable
                     current.WidgetOffsetX = offset;
                     SaveWithoutRefresh(current);
                 };
+                _widget.SetSelfClock(!_demoActive);
                 _widget.Show();
             }
 
@@ -193,6 +215,71 @@ public sealed class TrayCoordinator : IDisposable
             _tray.DragModeActive = false;
 
             _tray.SetIconVisible(true);
+        }
+    }
+
+    /// <summary>Looping test mode: 8 h -> 0 in 5 s with colour change, then explosion + vibration.</summary>
+    private void SetDemo(bool on)
+    {
+        if (on == _demoActive)
+        {
+            return;
+        }
+
+        _demoActive = on;
+        _settingsViewModel?.SetDemoActive(on);
+        _widget?.SetSelfClock(!on);
+        _hasEvaluatedOnce = false;
+        _suppressWarningToast = true;
+
+        if (on)
+        {
+            _demoCycle = 0;
+            _demoBlasted = false;
+            _demoClock.Restart();
+            _demoTimer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(16) };
+            _demoTimer.Tick += (_, _) => DemoTick();
+            _demoTimer.Start();
+            DemoTick();
+            return;
+        }
+
+        _demoTimer?.Stop();
+        _demoTimer = null;
+        _demoClock.Stop();
+        _currentStatus = PowerStatusSnapshot.Empty("SvitloWidget");
+        _ = RefreshAsync();
+    }
+
+    private void DemoTick()
+    {
+        var t = _demoClock.Elapsed.TotalSeconds;
+        var cycle = (int)(t / DemoCycle.CycleSeconds);
+        if (cycle != _demoCycle)
+        {
+            _demoCycle = cycle;
+            _demoBlasted = false;
+        }
+
+        var local = t - (cycle * DemoCycle.CycleSeconds);
+        var (status, phase) = DemoCycle.At(local, DateTimeOffset.UnixEpoch.AddSeconds(cycle));
+
+        if (phase == DemoPhase.Blast && !_demoBlasted)
+        {
+            _demoBlasted = true;
+            _widget?.PlayBlast();
+        }
+
+        _currentStatus = status;
+        _widget?.Update(status);
+
+        // Tray icon / open windows do not need 60 fps.
+        var nowMs = Environment.TickCount64;
+        if (nowMs - _demoLastSlowUpdate >= 100)
+        {
+            _demoLastSlowUpdate = nowMs;
+            _tray.Update(status);
+            _settingsViewModel?.UpdateLiveStatus(status);
         }
     }
 
@@ -285,13 +372,18 @@ public sealed class TrayCoordinator : IDisposable
     {
         // Re-arm the timer so the next tick lands just after the next whole second (no drift = no skipped seconds).
         var wall = DateTimeOffset.Now;
-        _timer.Interval = TimeSpan.FromMilliseconds(1000 - wall.Millisecond + 15);
+        _timer.Interval = ClockHelper.UntilNextSecond(wall);
+
+        if (_demoActive)
+        {
+            return; // test mode owns the display
+        }
 
         var settings = _settingsService.Current;
         IPowerScheduleProvider provider = _lvivProvider;
 
-        // Whole seconds only: the countdown then decreases by exactly 1 each tick.
-        var now = new DateTimeOffset(wall.Ticks - (wall.Ticks % TimeSpan.TicksPerSecond), wall.Offset);
+        // Whole seconds only (early timer ticks count as the new second): the countdown decreases by exactly 1.
+        var now = ClockHelper.WholeSecond(wall);
 
         // The (cached) provider call may take seconds on a network fetch; never let that freeze or reorder the clock.
         if (_fetchTask is null || _fetchTask.IsCompleted)
@@ -308,6 +400,15 @@ public sealed class TrayCoordinator : IDisposable
 
         var previous = _currentStatus;
         _currentStatus = nextStatus;
+
+        // Time ran out and the schedule switches the power off: explosion + vibration around the widget.
+        if (_hasEvaluatedOnce &&
+            (previous.Kind is PowerStatusKind.PowerOnFar or PowerStatusKind.OutageApproaching or PowerStatusKind.OutageImminent) &&
+            nextStatus.Kind == PowerStatusKind.PowerOff &&
+            previous.TimeUntilNextChange is { } wasLeft && wasLeft <= TimeSpan.FromSeconds(5))
+        {
+            _widget?.PlayBlast();
+        }
 
         _tray.Update(nextStatus);
         _widget?.Update(nextStatus);
@@ -392,6 +493,7 @@ public sealed class TrayCoordinator : IDisposable
     {
         _timer.Stop();
         _updateTimer.Stop();
+        _demoTimer?.Stop();
         _widget?.Shutdown();
         _tray.Dispose();
         _settingsWindow?.ForceClose();

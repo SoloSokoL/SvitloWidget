@@ -54,6 +54,22 @@ public partial class SettingsWindow : Window
 
     public event EventHandler? ExitRequested;
 
+    private int _statusClicks;
+    private DateTime _lastStatusClick;
+
+    /// <summary>Hidden switch: 5 quick clicks on the "Світло є" panel reveal the test mode under "Джерело даних".</summary>
+    private void OnStatusPanelClicked(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var now = DateTime.UtcNow;
+        _statusClicks = now - _lastStatusClick > TimeSpan.FromSeconds(2) ? 1 : _statusClicks + 1;
+        _lastStatusClick = now;
+        if (_statusClicks >= 5)
+        {
+            _statusClicks = 0;
+            _viewModel.UnlockDemo();
+        }
+    }
+
     private void OnSaved(object? sender, EventArgs e) => Hide();
 
     protected override void OnClosed(EventArgs e)

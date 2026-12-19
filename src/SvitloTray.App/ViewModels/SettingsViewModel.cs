@@ -45,6 +45,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private bool _notificationsEnabled;
     private bool _startWithWindows;
     private bool _autoUpdateEnabled = true;
+    private bool _demoUnlocked;
+    private bool _demoActive;
+    private bool _suppressDemoEvent;
 
     private string _liveStatusTitle = "Оновлення...";
     private string _liveStatusDetail = string.Empty;
@@ -77,6 +80,43 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? Saved;
+
+    /// <summary>Raised when the user flips the (hidden) test-mode switch.</summary>
+    public event EventHandler<bool>? DemoRequested;
+
+    /// <summary>Becomes true after 5 quick clicks on the status panel; lives as long as the app runs.</summary>
+    public bool DemoUnlocked
+    {
+        get => _demoUnlocked;
+        private set => SetField(ref _demoUnlocked, value);
+    }
+
+    public bool DemoActive
+    {
+        get => _demoActive;
+        set
+        {
+            if (SetField(ref _demoActive, value) && !_suppressDemoEvent)
+            {
+                DemoRequested?.Invoke(this, value);
+            }
+        }
+    }
+
+    public void UnlockDemo() => DemoUnlocked = true;
+
+    public void SetDemoActive(bool active)
+    {
+        _suppressDemoEvent = true;
+        try
+        {
+            DemoActive = active;
+        }
+        finally
+        {
+            _suppressDemoEvent = false;
+        }
+    }
 
     public IReadOnlyList<string> GroupOptions { get; }
     public ICommand SaveCommand { get; }

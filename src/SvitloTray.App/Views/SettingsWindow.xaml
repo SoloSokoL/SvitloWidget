@@ -14,6 +14,7 @@
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="ClearType">
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="B2V" />
         <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
         <Style x:Key="Card" TargetType="Border">
@@ -107,7 +108,8 @@
             </StackPanel>
 
             <!-- Live status -->
-            <Border Margin="0,0,0,12" CornerRadius="10" BorderThickness="1" BorderBrush="#33808080" Background="#14808080">
+            <Border Margin="0,0,0,12" CornerRadius="10" BorderThickness="1" BorderBrush="#33808080" Background="#14808080"
+                    MouseLeftButtonUp="OnStatusPanelClicked">
                 <Grid>
                     <Border Width="4" HorizontalAlignment="Left" CornerRadius="10,0,0,10" Background="{Binding LiveStatusBrush}" />
                     <Grid Margin="18,14,16,14">
@@ -179,6 +181,12 @@
                     </DockPanel>
                     <Slider Minimum="30" Maximum="600" TickFrequency="30" IsSnapToTickEnabled="True"
                             Value="{Binding RefreshIntervalSeconds}" />
+
+                    <!-- Hidden: appears after 5 clicks on the status panel -->
+                    <CheckBox Style="{StaticResource Switch}" Content="Тестовий режим (8 → 0 за 5 с)"
+                              Margin="0,14,0,0"
+                              Visibility="{Binding DemoUnlocked, Converter={StaticResource B2V}}"
+                              IsChecked="{Binding DemoActive}" />
                 </StackPanel>
             </Border>
 
