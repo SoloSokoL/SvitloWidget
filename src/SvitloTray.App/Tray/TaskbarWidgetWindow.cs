@@ -27,6 +27,8 @@ public sealed class TaskbarWidgetWindow : Window
     private string? _lastText;
     private string? _lastTipKey;
     private int _tick;
+    private bool _lastHide;
+    private string? _lastPlacement;
     private long _lastSecond = long.MinValue;
     private bool _selfClock = true;
     private int _baseX;
@@ -343,7 +345,14 @@ public sealed class TaskbarWidgetWindow : Window
         _lastSecond = second;
 
         // Hide above full-screen apps / games / presentations (the taskbar is hidden there too).
-        var hide = NativeMethods.SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
+        var state = 0;
+        var hide = NativeMethods.SHQueryUserNotificationState(out state) == 0 && state is 2 or 3 or 4;
+        if (hide != _lastHide)
+        {
+            _lastHide = hide;
+            Diag.Log($"Widget {(hide ? "hidden" : "shown")}: notification state = {state}");
+        }
+
         if (hide)
         {
             if (IsVisible)
@@ -381,8 +390,19 @@ public sealed class TaskbarWidgetWindow : Window
 
     private void Reposition()
     {
-        if (_hwnd == IntPtr.Zero || _dragging || !TryGetTaskbar(out var tb))
+        if (_hwnd == IntPtr.Zero || _dragging)
         {
+            return;
+        }
+
+        if (!TryGetTaskbar(out var tb))
+        {
+            if (_lastPlacement != "no-taskbar")
+            {
+                _lastPlacement = "no-taskbar";
+                Diag.Log("Widget: Shell_TrayWnd not found, cannot position.");
+            }
+
             return;
         }
 
@@ -415,6 +435,13 @@ public sealed class TaskbarWidgetWindow : Window
 
         _baseX = x;
         _baseY = y;
+
+        var placement = $"{x},{y} {w}x{h} taskbar=({tb.Left},{tb.Top},{tb.Right},{tb.Bottom}) scale={scale:0.##} offset={_offsetDip?.ToString() ?? "auto"}";
+        if (placement != _lastPlacement)
+        {
+            _lastPlacement = placement;
+            Diag.Log("Widget placed at " + placement + ", visible=" + IsVisible);
+        }
 
         // Re-asserting HWND_TOPMOST keeps the widget above the taskbar after it has been clicked.
         NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, x + _shakeX, y + _shakeY, w, h, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);

@@ -14,7 +14,8 @@
     <TieredPGO>false</TieredPGO>
     <AutoreleasePoolSupport>false</AutoreleasePoolSupport>
     <EventSourceSupport>false</EventSourceSupport>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- WPF font cache needs real cultures (CultureInfo("en")); invariant mode crashes the widget window. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
     <TieredCompilationQuickJitForLoops>true</TieredCompilationQuickJitForLoops>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>

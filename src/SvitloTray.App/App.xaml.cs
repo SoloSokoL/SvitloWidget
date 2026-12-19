@@ -17,9 +17,23 @@ public partial class App : Application
         base.OnStartup(e);
         NativeMethods.DisablePowerThrottling();
 
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Diag.Log("UI exception: " + args.Exception);
+            args.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Diag.Log("Fatal exception: " + args.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Diag.Log("Task exception: " + args.Exception);
+            args.SetObserved();
+        };
+        Diag.Log($"Start v{System.Reflection.Assembly.GetExecutingAssembly().GetName().Version}, OS {Environment.OSVersion.Version}");
+
         _singleInstanceMutex = new Mutex(initiallyOwned: true, "SvitloWidget_SingleInstance_Mutex", out var isNewInstance);
         if (!isNewInstance)
         {
+            Diag.Log("Another instance is already running - exiting.");
             Shutdown();
             return;
         }
@@ -38,7 +52,17 @@ public partial class App : Application
             renderer);
 
         _coordinator.ExitRequested += (_, _) => Shutdown();
-        await _coordinator.StartAsync();
+        try
+        {
+            await _coordinator.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("StartAsync failed: " + ex);
+            Shutdown(1); // do not linger as a window-less process holding the single-instance mutex
+            return;
+        }
+
         MemoryTrimmer.Start();
     }
 

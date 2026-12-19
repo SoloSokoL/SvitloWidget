@@ -51,3 +51,5 @@ Type: filesandordirs; Name: "{localappdata}\SvitloWidget"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Запустити {#MyAppName}"; Flags: nowait postinstall skipifsilent
+; Silent auto-update: the app has already exited itself, so Setup has nothing to restart - start it explicitly.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: WizardSilent
