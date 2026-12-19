@@ -1,6 +1,6 @@
 #define MyAppName "SvitloWidget"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.1"
 #endif
 #define MyAppPublisher "SvitloWidget"
 #define MyAppExeName "SvitloWidget.exe"
@@ -9,6 +9,8 @@
 AppId={{3D5A8E42-6C1B-4A7F-9B0E-5F2C7A91D8E3}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DisableProgramGroupPage=yes
@@ -30,7 +32,7 @@ UninstallDisplayName={#MyAppName}
 Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
 [Tasks]
-Name: "autostart"; Description: "Запускати {#MyAppName} разом із Windows"; Flags: unchecked
+Name: "autostart"; Description: "Запускати {#MyAppName} разом із Windows"; Flags: checkedonce
 
 [Files]
 Source: "..\artifacts\publish\win-x64\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion

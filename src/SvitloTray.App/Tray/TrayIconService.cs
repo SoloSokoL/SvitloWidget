@@ -194,11 +194,17 @@ public sealed class TrayIconService : IDisposable
             : null;
 
         var line1 = $"SvitloWidget • {status.StatusTitle}";
-        var line2 = timerText ?? status.StatusDetail ?? string.Empty;
+        var line2 = timerText ?? status.StatusDetail ?? (status.Kind == PowerStatusKind.PowerOnFar ? "Відключень не заплановано" : string.Empty);
 
         var combined = string.IsNullOrWhiteSpace(line2) ? line1 : $"{line1}\n{line2}";
         return combined.Length > 127 ? combined[..127] : combined;
     }
+
+    /// <summary>Text shown instead of a timer when no outage is scheduled (green, nothing ahead).</summary>
+    public static string NoTimerText(PowerStatusSnapshot status) =>
+        status.Kind == PowerStatusKind.PowerOnFar ? "Відключень не заплановано" : "--:--";
+
+    public static bool IsNoTimer(PowerStatusSnapshot status) => status.TimeUntilNextChange is null;
 
     public static string FormatCountdown(TimeSpan span)
     {
@@ -401,9 +407,9 @@ public sealed class TrayIconService : IDisposable
 
         var timer = new TextBlock
         {
-            Text = _latestStatus.TimeUntilNextChange is { } left ? FormatCountdown(left) : "--:--",
+            Text = _latestStatus.TimeUntilNextChange is { } left ? FormatCountdown(left) : NoTimerText(_latestStatus),
             FontFamily = DigitsFont,
-            FontSize = 20,
+            FontSize = _latestStatus.TimeUntilNextChange is null ? 13 : 20,
             Foreground = new SolidColorBrush(StatusPalette.For(_latestStatus)),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(18, 0, 0, 0)
@@ -456,7 +462,8 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        _menuTimer.Text = _latestStatus.TimeUntilNextChange is { } left ? FormatCountdown(left) : "--:--";
+        _menuTimer.Text = _latestStatus.TimeUntilNextChange is { } left ? FormatCountdown(left) : NoTimerText(_latestStatus);
+        _menuTimer.FontSize = _latestStatus.TimeUntilNextChange is null ? 13 : 20;
         var accent = StatusPalette.For(_latestStatus);
         _menuTimer.Foreground = new SolidColorBrush(accent);
         if (_menuDot is not null)

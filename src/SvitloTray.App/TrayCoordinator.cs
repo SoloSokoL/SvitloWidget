@@ -28,6 +28,7 @@ public sealed class TrayCoordinator : IDisposable
     private readonly TrayIconService _tray;
     private readonly TrayIconRenderer _renderer;
     private readonly LvivOblenergoScheduleProvider _lvivProvider;
+    private readonly Dictionary<string, RegionalJsonScheduleProvider> _regionProviders = new();
     private readonly IAppUpdateService _updateService;
     private readonly HttpClient _httpClient;
     private readonly DispatcherTimer _timer;
@@ -99,7 +100,7 @@ public sealed class TrayCoordinator : IDisposable
         _tray.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
         _tray.RefreshRequested += async (_, _) =>
         {
-            _lvivProvider.InvalidateCache();
+            InvalidateProviders();
             InvalidateSchedule();
             await RefreshAsync();
         };
@@ -289,12 +290,35 @@ public sealed class TrayCoordinator : IDisposable
         _widget?.SetDragMode(_tray.DragModeActive);
     }
 
+    private void InvalidateProviders()
+    {
+        _lvivProvider.InvalidateCache();
+        foreach (var p in _regionProviders.Values) p.InvalidateCache();
+    }
+
+    private IPowerScheduleProvider GetProvider(AppSettings settings)
+    {
+        var region = OutageRegion.Find(settings.SourceId);
+        if (region.JsonFile is null) return _lvivProvider;
+
+        if (!_regionProviders.TryGetValue(region.Id, out var provider))
+        {
+            provider = new RegionalJsonScheduleProvider(
+                _httpClient, region,
+                () => _settingsService.Current.LvivQueueGroup,
+                () => TimeSpan.FromSeconds(Math.Clamp(_settingsService.Current.RefreshIntervalSeconds, 30, 3600)));
+            _regionProviders[region.Id] = provider;
+        }
+
+        return provider;
+    }
+
     private void InvalidateSchedule()
     {
         _generation++;
         _lastSchedule = null;
         _fetchTask = null;
-        _lvivProvider.InvalidateCache();
+        InvalidateProviders();
     }
 
     private void ShowSettings()
@@ -380,7 +404,7 @@ public sealed class TrayCoordinator : IDisposable
         }
 
         var settings = _settingsService.Current;
-        IPowerScheduleProvider provider = _lvivProvider;
+        var provider = GetProvider(settings);
 
         // Whole seconds only (early timer ticks count as the new second): the countdown decreases by exactly 1.
         var now = ClockHelper.WholeSecond(wall);

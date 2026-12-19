@@ -52,6 +52,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private string _liveStatusTitle = "Оновлення...";
     private string _liveStatusDetail = string.Empty;
     private string _liveCountdown = "--:--";
+    private double _liveCountdownSize = 24;
     private Brush _liveStatusBrush = Brushes.Gray;
 
     public SettingsViewModel(
@@ -119,6 +120,20 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     public IReadOnlyList<string> GroupOptions { get; }
+    public IReadOnlyList<OutageRegion> SourceOptions { get; } = OutageRegion.All;
+
+    public double LiveCountdownSize
+    {
+        get => _liveCountdownSize;
+        private set => SetField(ref _liveCountdownSize, value);
+    }
+
+    private string _sourceId = OutageRegion.LvivOfficialId;
+    public string SourceId
+    {
+        get => _sourceId;
+        set => SetField(ref _sourceId, value);
+    }
     public ICommand SaveCommand { get; }
     public ICommand AddWarningCommand { get; }
     public ICommand RemoveWarningCommand { get; }
@@ -189,6 +204,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public void LoadFromSettings()
     {
         var current = _settingsService.Current;
+        SourceId = OutageRegion.Find(current.SourceId).Id;
         LvivQueueGroup = current.LvivQueueGroup;
         RefreshIntervalSeconds = current.RefreshIntervalSeconds;
         Warnings.Clear();
@@ -208,7 +224,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         LiveStatusDetail = status.StatusDetail ?? string.Empty;
         LiveCountdown = status.TimeUntilNextChange.HasValue
             ? TrayIconService.FormatCountdown(status.TimeUntilNextChange.Value)
-            : "--:--";
+            : TrayIconService.NoTimerText(status);
+        LiveCountdownSize = status.TimeUntilNextChange.HasValue ? 24 : 14;
 
         LiveStatusBrush = status.Kind switch
         {
@@ -247,6 +264,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         var updated = new AppSettings
         {
             ProviderKind = ScheduleProviderKind.LvivOblenergo,
+            SourceId = SourceId,
             LvivQueueGroup = string.IsNullOrWhiteSpace(LvivQueueGroup) ? "1.1" : LvivQueueGroup,
             RefreshIntervalSeconds = RefreshIntervalSeconds,
             MockScenario = current.MockScenario,

@@ -287,9 +287,15 @@ public sealed class TaskbarWidgetWindow : Window
 
     private void RefreshText()
     {
-        var text = CurrentLeft() is { } left ? FormatTimer(left) : "--:--";
+        var left = CurrentLeft();
+        var text = left is { } l
+            ? FormatTimer(l)
+            : _status.Kind == PowerStatusKind.PowerOnFar ? "Без відключень" : "--:--";
         if (text != _lastText)
         {
+            // The long caption must fit the small widget: use a smaller font than for the digits.
+            var size = Math.Max(12, _sizeDip * 0.44);
+            _text.FontSize = left is null && _status.Kind == PowerStatusKind.PowerOnFar ? Math.Max(8, _sizeDip * 0.27) : size;
             _text.Text = text;
             _lastText = text;
         }

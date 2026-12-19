@@ -145,7 +145,7 @@
                         <TextBlock Grid.Column="2"
                                    Text="{Binding LiveCountdown}"
                                    FontFamily="Bahnschrift SemiBold, Bahnschrift, Segoe UI Semibold"
-                                   FontSize="24"
+                                   FontSize="{Binding LiveCountdownSize}"
                                    Foreground="{Binding LiveStatusBrush}"
                                    VerticalAlignment="Center"
                                    Margin="12,0,0,0" />
@@ -161,12 +161,12 @@
                         <TextBlock Text="Джерело даних" Style="{StaticResource CardTitle}" />
                     </StackPanel>
 
-                    <Border CornerRadius="6" Padding="12,9" Margin="0,0,0,12" Background="#14808080">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="8" Height="8" Fill="#22C55E" Margin="0,0,10,0" VerticalAlignment="Center" />
-                            <TextBlock Text="Львівобленерго" FontWeight="SemiBold" />
-                        </StackPanel>
-                    </Border>
+                    <TextBlock Text="Оператор / область" Style="{StaticResource FieldLabel}" />
+                    <ComboBox ItemsSource="{Binding SourceOptions}"
+                              DisplayMemberPath="Name"
+                              SelectedValuePath="Id"
+                              SelectedValue="{Binding SourceId}"
+                              Margin="0,0,0,14" />
 
                     <TextBlock Text="Група / черга відключень" Style="{StaticResource FieldLabel}" />
                     <ComboBox ItemsSource="{Binding GroupOptions}"

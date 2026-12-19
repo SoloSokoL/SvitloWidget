@@ -38,6 +38,9 @@ public sealed class AppSettings
 {
     public ScheduleProviderKind ProviderKind { get; set; } = ScheduleProviderKind.LvivOblenergo;
 
+    /// <summary>Selected data source, see <see cref="OutageRegion"/>.</summary>
+    public string SourceId { get; set; } = OutageRegion.LvivOfficialId;
+
     public string LvivQueueGroup { get; set; } = "1.1";
 
     public int RefreshIntervalSeconds { get; set; } = 120;
