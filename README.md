@@ -2,7 +2,8 @@
 
 Невеликий віджет для Windows, який показує, скільки лишилося до відключення світла (або до його повернення), прямо на панелі задач. Дані береться з графіків **Львівобленерго**.
 
-<!-- Додайте скріншоти: ![SvitloWidget](docs/screenshot.png) -->
+<!-- Додайте скріншоти: ![SvitloWidget](docs/screenshot.png) --><img width="383" height="79" alt="image" src="https://github.com/user-attachments/assets/87d5beb2-0eb0-47a6-8d58-d265e2430824" />
+
 
 ## Можливості
 
