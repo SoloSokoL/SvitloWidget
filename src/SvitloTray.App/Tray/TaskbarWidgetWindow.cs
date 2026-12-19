@@ -18,10 +18,7 @@ public sealed class TaskbarWidgetWindow : Window
 {
     private const double WidthToHeight = 2.1;
 
-    // Digits: DIN-style with fixed-width numerals. Caption: the condensed cut of the same family, so the
-    // long text "Без відключень" fits at a larger size (falls back to Segoe UI Semibold if not installed).
     private static readonly FontFamily DigitsFont = new("Bahnschrift SemiBold, Bahnschrift, Segoe UI");
-    private static readonly FontFamily CaptionFont = new("Bahnschrift SemiBold Condensed, Bahnschrift Condensed, Segoe UI Semibold, Segoe UI");
 
     private readonly Grid _barGrid = new() { Height = 5, VerticalAlignment = VerticalAlignment.Top };
     private readonly SolidColorBrush _fillBrush = new(Colors.Gray);
@@ -295,59 +292,17 @@ public sealed class TaskbarWidgetWindow : Window
         var left = CurrentLeft();
         var text = left is { } l
             ? FormatTimer(l)
-            : _status.Kind == PowerStatusKind.PowerOnFar ? "Без відключень" : "--:--";
+            : "--:--";
         if (text != _lastText)
         {
             // The long caption must fit the small widget: use a smaller font than for the digits.
             var size = Math.Max(12, _sizeDip * 0.44);
-            var isCaption = left is null && _status.Kind == PowerStatusKind.PowerOnFar;
-            _text.FontFamily = isCaption ? CaptionFont : DigitsFont;
-            _text.FontSize = isCaption ? Math.Max(9, _sizeDip * 0.36) : size;
+            _text.FontFamily = DigitsFont;
+            _text.FontSize = size;
             _text.Text = text;
-            if (isCaption)
-            {
-                FitCaption(text);
-            }
 
             _lastText = text;
         }
-    }
-
-    /// <summary>
-    /// Shrinks the caption font until the whole text fits the widget width (with a small safety margin),
-    /// so the last letters are never clipped regardless of font metrics, DPI or widget size.
-    /// </summary>
-    private void FitCaption(string text)
-    {
-        var available = _sizeDip * WidthToHeight - 8; // root margin (3 + 3) + small safety padding
-        if (available <= 0)
-        {
-            return;
-        }
-
-        var typeface = new Typeface(_text.FontFamily, _text.FontStyle, _text.FontWeight, _text.FontStretch);
-        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var size = _text.FontSize;
-
-        while (size > 6)
-        {
-            var formatted = new FormattedText(
-                text,
-                System.Globalization.CultureInfo.CurrentUICulture,
-                FlowDirection.LeftToRight,
-                typeface,
-                size,
-                Brushes.Black,
-                dpi);
-            if (formatted.WidthIncludingTrailingWhitespace <= available)
-            {
-                break;
-            }
-
-            size -= 0.25;
-        }
-
-        _text.FontSize = size;
     }
 
     private void OnSourceReady()
