@@ -132,6 +132,14 @@ internal static class NativeMethods
     public const uint GW_HWNDPREV = 3;
     public const uint SWP_NOACTIVATE = 0x0010;
 
+    public const long WS_EX_TOPMOST = 0x00000008;
+    public const int SW_HIDE = 0;
+    public const int SW_SHOWNOACTIVATE = 4;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
     [DllImport("user32.dll")]
     public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 

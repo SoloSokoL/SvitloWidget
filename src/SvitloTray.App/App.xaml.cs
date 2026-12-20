@@ -30,7 +30,19 @@ public partial class App : Application
         };
         Diag.Log($"Start v{System.Reflection.Assembly.GetExecutingAssembly().GetName().Version}, OS {Environment.OSVersion.Version}");
 
-        _singleInstanceMutex = new Mutex(initiallyOwned: true, "SvitloWidget_SingleInstance_Mutex", out var isNewInstance);
+        // After an auto-update the old process may still be shutting down: wait for it instead of quitting.
+        _singleInstanceMutex = new Mutex(initiallyOwned: false, "SvitloWidget_SingleInstance_Mutex");
+        var restarted = e.Args.Contains("--restarted");
+        var isNewInstance = false;
+        try
+        {
+            isNewInstance = _singleInstanceMutex.WaitOne(restarted ? TimeSpan.FromSeconds(15) : TimeSpan.Zero);
+        }
+        catch (AbandonedMutexException)
+        {
+            isNewInstance = true;
+        }
+
         if (!isNewInstance)
         {
             Diag.Log("Another instance is already running - exiting.");

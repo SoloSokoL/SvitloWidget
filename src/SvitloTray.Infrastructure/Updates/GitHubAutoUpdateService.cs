@@ -60,18 +60,51 @@ public sealed class GitHubAutoUpdateService : IAppUpdateService
                 await downloadStream.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
             }
 
-            Process.Start(new ProcessStartInfo
+            var installer = Process.Start(new ProcessStartInfo
             {
                 FileName = tempInstallerPath,
-                Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS",
+                Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS",
                 UseShellExecute = true
             });
+
+            StartRelaunchHelper(installer?.Id);
 
             return true;
         }
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Detached helper that waits for the installer to finish and then starts the (new) exe again,
+    /// so the widget comes back by itself even if the installer's own [Run] entry did not fire.
+    /// </summary>
+    private static void StartRelaunchHelper(int? installerPid)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe))
+            {
+                return;
+            }
+
+            var wait = installerPid is { } pid ? $"try {{ Wait-Process -Id {pid} -Timeout 180 }} catch {{ }}; " : string.Empty;
+            var script = $"{wait}Start-Sleep -Seconds 2; if (Test-Path -LiteralPath '{exe.Replace("'", "''")}') {{ Start-Process -FilePath '{exe.Replace("'", "''")}' -ArgumentList '--restarted' }}";
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"" + script.Replace("\"", "\\\"") + "\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+        }
+        catch
+        {
+            // Best effort: the installer's [Run] entry is the fallback.
         }
     }
 

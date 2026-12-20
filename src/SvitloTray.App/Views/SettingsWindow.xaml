@@ -1,4 +1,5 @@
 <Window x:Class="SvitloTray.App.Views.SettingsWindow"
+        Icon="/Assets/app.ico"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:SvitloTray.App.Views"
@@ -58,6 +59,7 @@
             <Setter Property="SnapsToDevicePixels" Value="True" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
+            <EventSetter Event="RequestBringIntoView" Handler="OnItemRequestBringIntoView" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBoxItem">
@@ -86,7 +88,7 @@
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Height" Value="36" />
-            <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+            <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
             <Setter Property="ItemContainerStyle" Value="{StaticResource DropItem}" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -134,7 +136,7 @@
                             <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
                                    PopupAnimation="None" IsOpen="{TemplateBinding IsDropDownOpen}"
                                    VerticalOffset="4" HorizontalOffset="0">
-                                <Border x:Name="Pop" Margin="10,2,10,12" CornerRadius="10" Padding="0,5"
+                                <Border x:Name="Pop" Margin="10,2,10,12" CornerRadius="10" Padding="0"
                                         MinWidth="{Binding ActualWidth, ElementName=Toggle, Converter={StaticResource Sub20}}"
                                         MaxHeight="260" Opacity="0" RenderTransformOrigin="0.5,0"
                                         Background="{DynamicResource PopupBg}" BorderThickness="1" BorderBrush="#33808080">
@@ -158,8 +160,8 @@
                                             </Storyboard></BeginStoryboard>
                                         </EventTrigger>
                                     </Border.Triggers>
-                                    <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
-                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
+                                    <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
+                                        <ItemsPresenter Margin="0,5" KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
                                 </Border>
                             </Popup>

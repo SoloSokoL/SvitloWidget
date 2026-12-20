@@ -85,6 +85,18 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>
+    /// Hovering a half-visible item at the edge of the drop-down focuses it, which scrolls the list by itself.
+    /// While the mouse is over the item the list must stay where it is.
+    /// </summary>
+    private void OnItemRequestBringIntoView(object sender, RequestBringIntoViewEventArgs e)
+    {
+        if (sender is System.Windows.Controls.ComboBoxItem { IsMouseOver: true })
+        {
+            e.Handled = true;
+        }
+    }
+
     private void OnSaved(object? sender, EventArgs e) => Hide();
 
     protected override void OnClosed(EventArgs e)

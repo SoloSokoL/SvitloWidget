@@ -27,7 +27,6 @@ public sealed class TaskbarWidgetWindow : Window
     private string? _lastText;
     private string? _lastTipKey;
     private int _tick;
-    private bool _lastHide;
     private string? _lastPlacement;
     private long _lastSecond = long.MinValue;
     private bool _selfClock = true;
@@ -45,6 +44,8 @@ public sealed class TaskbarWidgetWindow : Window
     };
     private readonly Grid _root = new() { Margin = new Thickness(3, 4, 3, 1) };
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _fastTimer;
+    private bool _hiddenByState;
 
     private readonly double _sizeDip;
     private double? _offsetDip;
@@ -116,6 +117,11 @@ public sealed class TaskbarWidgetWindow : Window
         // (the default Background priority is what made seconds stall) and never drifts.
         _timer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => Tick();
+
+        // Light 150 ms watchdog: hides/shows the widget natively (no WPF Hide/Show -> no slow re-creation of the layered
+        // window) and re-asserts topmost after Win+Tab / Alt+Tab, so the widget returns almost instantly.
+        _fastTimer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(150) };
+        _fastTimer.Tick += (_, _) => FastCheck();
     }
 
     public event EventHandler? Clicked;
@@ -164,7 +170,7 @@ public sealed class TaskbarWidgetWindow : Window
     /// <summary>Explosion rings/sparks around the widget plus a short vibration of the widget itself.</summary>
     public void PlayBlast()
     {
-        if (_hwnd == IntPtr.Zero || !IsVisible || _blast is not null || _dragging)
+        if (_hwnd == IntPtr.Zero || _hiddenByState || _blast is not null || _dragging)
         {
             return;
         }
@@ -234,6 +240,7 @@ public sealed class TaskbarWidgetWindow : Window
     public void Shutdown()
     {
         _timer.Stop();
+        _fastTimer.Stop();
         _blast?.Close();
         Close();
     }
@@ -319,6 +326,7 @@ public sealed class TaskbarWidgetWindow : Window
         ApplyVisuals();
         Reposition();
         _timer.Start();
+        _fastTimer.Start();
     }
 
     private double Scale => VisualTreeHelper.GetDpi(this).DpiScaleX;
@@ -344,28 +352,9 @@ public sealed class TaskbarWidgetWindow : Window
 
         _lastSecond = second;
 
-        // Hide above full-screen apps / games / presentations (the taskbar is hidden there too).
-        var state = 0;
-        var hide = NativeMethods.SHQueryUserNotificationState(out state) == 0 && state is 2 or 3 or 4;
-        if (hide != _lastHide)
+        if (_hiddenByState)
         {
-            _lastHide = hide;
-            Diag.Log($"Widget {(hide ? "hidden" : "shown")}: notification state = {state}");
-        }
-
-        if (hide)
-        {
-            if (IsVisible)
-            {
-                Hide();
-            }
-
-            return;
-        }
-
-        if (!IsVisible)
-        {
-            Show();
+            return; // full-screen app in front: FastCheck brings the widget back
         }
 
         if (++_tick % 10 == 0)
@@ -379,6 +368,45 @@ public sealed class TaskbarWidgetWindow : Window
         }
 
         Reposition();
+    }
+
+    private void FastCheck()
+    {
+        if (_hwnd == IntPtr.Zero || _dragging)
+        {
+            return;
+        }
+
+        // Hide above full-screen apps / games / presentations (the taskbar is hidden there too).
+        var hide = NativeMethods.SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
+        if (hide)
+        {
+            if (!_hiddenByState)
+            {
+                _hiddenByState = true;
+                NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
+                Diag.Log($"Widget hidden: notification state = {state}");
+            }
+
+            return;
+        }
+
+        if (_hiddenByState)
+        {
+            _hiddenByState = false;
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            Reposition();
+            Diag.Log("Widget shown");
+        }
+
+        // After Win+Tab / Alt+Tab the shell may drop the topmost flag: put it back at once.
+        var ex = NativeMethods.GetWindowLongPtrW(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        if ((ex & NativeMethods.WS_EX_TOPMOST) == 0)
+        {
+            NativeMethods.SetWindowPos(
+                _hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        }
     }
 
     private static bool TryGetTaskbar(out NativeMethods.RECT rect)
