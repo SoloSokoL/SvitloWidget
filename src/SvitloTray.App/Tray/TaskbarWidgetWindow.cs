@@ -10,11 +10,13 @@ using SvitloTray.Core.Models;
 namespace SvitloTray.App.Tray;
 
 /// <summary>
-/// Borderless, non-activating strip that sits on the Windows taskbar:
+/// Borderless, non-activating strip that lives inside the Windows taskbar (a real child window of Shell_TrayWnd):
 /// a thin progress bar on top (how much time is left) and the countdown timer below it.
 /// It can be dragged horizontally along the taskbar; the position is reported via <see cref="OffsetChanged"/>.
+/// Being part of the taskbar, it is shown in Win+Tab / Alt+Tab and is covered by full-screen apps together with
+/// the taskbar, without any hiding or z-order chasing on our side.
 /// </summary>
-public sealed class TaskbarWidgetWindow : Window
+public sealed class TaskbarWidgetWindow
 {
     private const double WidthToHeight = 2.1;
 
@@ -45,7 +47,11 @@ public sealed class TaskbarWidgetWindow : Window
     private readonly Grid _root = new() { Margin = new Thickness(3, 4, 3, 1) };
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _fastTimer;
-    private bool _hiddenByState;
+    private readonly Border _surface;
+    private HwndSource? _source;
+    private IntPtr _taskbar;
+    private bool _closed;
+    private string? _lastCreateError;
 
     private readonly double _sizeDip;
     private double? _offsetDip;
@@ -73,21 +79,6 @@ public sealed class TaskbarWidgetWindow : Window
         _offsetDip = offsetDip;
         _status = status;
 
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        // Almost-transparent (alpha 1) so that the whole rectangle receives mouse clicks.
-        Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
-        ShowInTaskbar = false;
-        ShowActivated = false;
-        Topmost = true;
-        ResizeMode = ResizeMode.NoResize;
-        Focusable = false;
-        UseLayoutRounding = true;
-        SnapsToDevicePixels = true;
-        Width = sizeDip * WidthToHeight;
-        Height = sizeDip;
-        Title = "SvitloWidget";
-
         // Bahnschrift (DIN-style, ships with Windows 10/11): fixed-width digits, looks like a clock face.
         _text.FontFamily = DigitsFont;
         _text.FontSize = Math.Max(12, sizeDip * 0.44);
@@ -107,19 +98,29 @@ public sealed class TaskbarWidgetWindow : Window
         Grid.SetRow(_text, 1);
         _root.Children.Add(_dragFrame);
         Grid.SetRowSpan(_dragFrame, 2);
-        Content = _root;
+        // Almost-transparent (alpha 1) so that the whole rectangle receives mouse clicks.
+        _surface = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true,
+            Child = _root
+        };
+        _surface.MouseLeftButtonDown += OnLeftDown;
+        _surface.MouseMove += OnDragMove;
+        _surface.MouseLeftButtonUp += OnLeftUp;
+        _surface.MouseRightButtonUp += OnRightUp;
+        _surface.LostMouseCapture += OnLostCapture;
 
         ApplyVisuals();
-
-        SourceInitialized += (_, _) => OnSourceReady();
 
         // Send priority + wall-clock based re-arming: the countdown is never starved by rendering/input work
         // (the default Background priority is what made seconds stall) and never drifts.
         _timer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => Tick();
 
-        // Light 150 ms watchdog: hides/shows the widget natively (no WPF Hide/Show -> no slow re-creation of the layered
-        // window) and re-asserts topmost after Win+Tab / Alt+Tab, so the widget returns almost instantly.
+        // Light 150 ms watchdog: re-creates the widget after an Explorer restart and keeps it above the
+        // taskbar's own content.
         _fastTimer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(150) };
         _fastTimer.Tick += (_, _) => FastCheck();
     }
@@ -138,7 +139,16 @@ public sealed class TaskbarWidgetWindow : Window
         _dragEnabled = enabled;
         _dragFrame.BorderBrush = new SolidColorBrush(StatusPalette.For(_status));
         _dragFrame.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        Cursor = enabled ? Cursors.SizeWE : Cursors.Arrow;
+        _surface.Cursor = enabled ? Cursors.SizeWE : Cursors.Arrow;
+    }
+
+    public void Show()
+    {
+        _lightTheme = IsLightTaskbarTheme();
+        ApplyVisuals();
+        FastCheck();
+        _timer.Start();
+        _fastTimer.Start();
     }
 
     public void Update(PowerStatusSnapshot status)
@@ -170,7 +180,8 @@ public sealed class TaskbarWidgetWindow : Window
     /// <summary>Explosion rings/sparks around the widget plus a short vibration of the widget itself.</summary>
     public void PlayBlast()
     {
-        if (_hwnd == IntPtr.Zero || _hiddenByState || _blast is not null || _dragging)
+        // The blast is a separate topmost popup: never draw it over a full-screen app, game or presentation.
+        if (_hwnd == IntPtr.Zero || _blast is not null || _dragging || IsFullScreenAppRunning())
         {
             return;
         }
@@ -180,11 +191,8 @@ public sealed class TaskbarWidgetWindow : Window
             return;
         }
 
-        _baseX = r.Left;
-        _baseY = r.Top;
-
         var overlay = new BlastOverlayWindow(
-            Width, Height, Scale, (r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2, ShakeFrame, () => { });
+            _sizeDip * WidthToHeight, _sizeDip, Scale, (r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2, ShakeFrame, () => { });
         _blast = overlay;
         overlay.Closed += (_, _) =>
         {
@@ -239,10 +247,11 @@ public sealed class TaskbarWidgetWindow : Window
 
     public void Shutdown()
     {
+        _closed = true;
         _timer.Stop();
         _fastTimer.Stop();
         _blast?.Close();
-        Close();
+        DestroySource();
     }
 
     private static string FormatTimer(TimeSpan span)
@@ -279,7 +288,7 @@ public sealed class TaskbarWidgetWindow : Window
 
         // The tooltip text is rebuilt only when the status changes or when the mouse is over the widget.
         var tipKey = $"{_status.Kind}|{_status.StatusTitle}|{_status.NextChangeAt:O}";
-        if (tipKey != _lastTipKey || IsMouseOver)
+        if (tipKey != _lastTipKey || _surface.IsMouseOver)
         {
             _lastTipKey = tipKey;
             _root.ToolTip = TrayIconService.BuildTooltip(_status);
@@ -314,22 +323,90 @@ public sealed class TaskbarWidgetWindow : Window
         }
     }
 
-    private void OnSourceReady()
+    /// <summary>Creates the child window inside the taskbar; true when it was (re)created just now.</summary>
+    private bool EnsureCreated()
     {
-        _hwnd = new WindowInteropHelper(this).Handle;
+        var taskbar = NativeMethods.FindWindowW("Shell_TrayWnd", null);
+        if (_closed || taskbar == IntPtr.Zero)
+        {
+            return false;
+        }
 
-        var ex = NativeMethods.GetWindowLongPtrW(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
-        ex |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
-        NativeMethods.SetWindowLongPtrW(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(ex));
+        if (_source is { IsDisposed: false } && taskbar == _taskbar && NativeMethods.GetParent(_hwnd) == taskbar)
+        {
+            return false;
+        }
 
-        _lightTheme = IsLightTaskbarTheme();
-        ApplyVisuals();
-        Reposition();
-        _timer.Start();
-        _fastTimer.Start();
+        // First run, or Explorer was restarted (the old taskbar took our window with it).
+        DestroySource();
+        _taskbar = taskbar;
+        try
+        {
+            var parameters = new HwndSourceParameters("SvitloWidget")
+            {
+                ParentWindow = taskbar,
+                WindowStyle = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_CLIPSIBLINGS,
+                ExtendedWindowStyle = (int)(NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE),
+                UsesPerPixelTransparency = true,
+                Width = WidthPx,
+                Height = HeightPx
+            };
+            _source = new HwndSource(parameters);
+            _source.AddHook(WndProc);
+            _source.RootVisual = _surface;
+            _hwnd = _source.Handle;
+            _lastCreateError = null;
+            _lastPlacement = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DestroySource();
+            if (ex.Message != _lastCreateError)
+            {
+                _lastCreateError = ex.Message;
+                Diag.Log("Widget: cannot create inside the taskbar, will retry: " + ex.Message);
+            }
+
+            return false;
+        }
     }
 
-    private double Scale => VisualTreeHelper.GetDpi(this).DpiScaleX;
+    private void DestroySource()
+    {
+        _hwnd = IntPtr.Zero;
+        var source = _source;
+        _source = null;
+        if (source is { IsDisposed: false })
+        {
+            source.RootVisual = null;
+            source.Dispose();
+        }
+    }
+
+    private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        // A click on the widget must not move the focus to the taskbar.
+        if (msg == NativeMethods.WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return NativeMethods.MA_NOACTIVATE;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private static bool IsFullScreenAppRunning() =>
+        NativeMethods.SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
+
+    private double Scale
+    {
+        get
+        {
+            var dpi = NativeMethods.GetDpiForWindow(_taskbar);
+            return dpi == 0 ? 1.0 : dpi / 96.0;
+        }
+    }
 
     private int HeightPx => Math.Max(16, (int)Math.Round(_sizeDip * Scale));
 
@@ -352,11 +429,6 @@ public sealed class TaskbarWidgetWindow : Window
 
         _lastSecond = second;
 
-        if (_hiddenByState)
-        {
-            return; // full-screen app in front: FastCheck brings the widget back
-        }
-
         if (++_tick % 10 == 0)
         {
             var light = IsLightTaskbarTheme();
@@ -372,41 +444,58 @@ public sealed class TaskbarWidgetWindow : Window
 
     private void FastCheck()
     {
-        if (_hwnd == IntPtr.Zero || _dragging)
+        if (EnsureCreated())
         {
-            return;
-        }
-
-        // Hide above full-screen apps / games / presentations (the taskbar is hidden there too).
-        var hide = NativeMethods.SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
-        if (hide)
-        {
-            if (!_hiddenByState)
-            {
-                _hiddenByState = true;
-                NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
-                Diag.Log($"Widget hidden: notification state = {state}");
-            }
-
-            return;
-        }
-
-        if (_hiddenByState)
-        {
-            _hiddenByState = false;
-            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            _dragging = false;
+            _mouseDown = false;
             Reposition();
-            Diag.Log("Widget shown");
         }
 
-        // After Win+Tab / Alt+Tab the shell may drop the topmost flag: put it back at once.
-        var ex = NativeMethods.GetWindowLongPtrW(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
-        if ((ex & NativeMethods.WS_EX_TOPMOST) == 0)
+        if (_hwnd != IntPtr.Zero && IsCovered())
         {
             NativeMethods.SetWindowPos(
-                _hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
+                _hwnd, NativeMethods.HWND_TOP, 0, 0, 0, 0,
                 NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
         }
+    }
+
+    /// <summary>
+    /// A visible sibling inside the taskbar lies over the widget (on Windows 11 the taskbar's XAML surface can).
+    /// Siblings that do not overlap are ignored, so other taskbar widgets and ours never fight for the z-order.
+    /// </summary>
+    private bool IsCovered()
+    {
+        if (!NativeMethods.GetWindowRect(_hwnd, out var own))
+        {
+            return false;
+        }
+
+        var above = _hwnd;
+        for (var i = 0; i < 100; i++)
+        {
+            above = NativeMethods.GetWindow(above, NativeMethods.GW_HWNDPREV);
+            if (above == IntPtr.Zero)
+            {
+                break;
+            }
+
+            if (NativeMethods.IsWindowVisible(above)
+                && NativeMethods.GetWindowRect(above, out var r)
+                && r.Left < own.Right && r.Right > own.Left && r.Top < own.Bottom && r.Bottom > own.Top)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Screen pixels to the taskbar's client pixels (a child window is positioned relative to its parent).</summary>
+    private NativeMethods.POINT ToTaskbar(int x, int y)
+    {
+        var point = new NativeMethods.POINT { X = x, Y = y };
+        NativeMethods.ScreenToClient(_taskbar, ref point);
+        return point;
     }
 
     private static bool TryGetTaskbar(out NativeMethods.RECT rect)
@@ -461,76 +550,33 @@ public sealed class TaskbarWidgetWindow : Window
         x = Math.Clamp(x, tb.Left, Math.Max(tb.Left, tb.Right - w));
         var y = tb.Top + ((tb.Bottom - tb.Top) - h) / 2;
 
-        _baseX = x;
-        _baseY = y;
+        var client = ToTaskbar(x, y);
+        _baseX = client.X;
+        _baseY = client.Y;
 
         var placement = $"{x},{y} {w}x{h} taskbar=({tb.Left},{tb.Top},{tb.Right},{tb.Bottom}) scale={scale:0.##} offset={_offsetDip?.ToString() ?? "auto"}";
         if (placement != _lastPlacement)
         {
             _lastPlacement = placement;
-            Diag.Log("Widget placed at " + placement + ", visible=" + IsVisible);
+            Diag.Log("Widget placed at " + placement + ", visible=" + NativeMethods.IsWindowVisible(_hwnd));
         }
 
-        // Re-asserting HWND_TOPMOST keeps the widget above the taskbar after it has been clicked.
-        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, x + _shakeX, y + _shakeY, w, h, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
-        EnsureAboveTaskbar();
+        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, _baseX + _shakeX, _baseY + _shakeY, w, h, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
     }
 
-    /// <summary>
-    /// Keeps the widget directly above the taskbar, but NOT above popups/menus of other apps:
-    /// we only move when the taskbar has risen above us, and then only to just above the taskbar.
-    /// </summary>
-    private void EnsureAboveTaskbar()
+    private void OnLeftDown(object sender, MouseButtonEventArgs e)
     {
-        var taskbar = NativeMethods.FindWindowW("Shell_TrayWnd", null);
-        if (taskbar == IntPtr.Zero || _hwnd == IntPtr.Zero)
-        {
-            return;
-        }
-
-        var below = _hwnd;
-        for (var i = 0; i < 4000; i++)
-        {
-            below = NativeMethods.GetWindow(below, NativeMethods.GW_HWNDNEXT);
-            if (below == IntPtr.Zero)
-            {
-                break;
-            }
-
-            if (below == taskbar)
-            {
-                return; // already above the taskbar - leave the z-order alone
-            }
-        }
-
-        var above = NativeMethods.GetWindow(taskbar, NativeMethods.GW_HWNDPREV);
-        NativeMethods.SetWindowPos(
-            _hwnd,
-            above != IntPtr.Zero ? above : NativeMethods.HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
-    }
-
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
-    {
-        base.OnMouseLeftButtonDown(e);
-
         NativeMethods.GetCursorPos(out _downCursor);
         NativeMethods.GetWindowRect(_hwnd, out var r);
         _downLeft = r.Left;
         _mouseDown = true;
         _dragging = false;
-        CaptureMouse();
+        _surface.CaptureMouse();
         e.Handled = true;
     }
 
-    protected override void OnMouseMove(MouseEventArgs e)
+    private void OnDragMove(object sender, MouseEventArgs e)
     {
-        base.OnMouseMove(e);
-
         if (!_mouseDown || !_dragEnabled)
         {
             return;
@@ -551,27 +597,26 @@ public sealed class TaskbarWidgetWindow : Window
         _dragging = true;
         NativeMethods.GetWindowRect(_hwnd, out var wr);
         var x = Math.Clamp(_downLeft + dx, tb.Left, Math.Max(tb.Left, tb.Right - (wr.Right - wr.Left)));
+        var client = ToTaskbar(x, wr.Top);
         NativeMethods.SetWindowPos(
             _hwnd,
             IntPtr.Zero,
-            x,
-            wr.Top,
+            client.X,
+            client.Y,
             0,
             0,
             NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
     }
 
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    private void OnLeftUp(object sender, MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonUp(e);
-
         if (!_mouseDown)
         {
             return;
         }
 
         _mouseDown = false;
-        ReleaseMouseCapture();
+        _surface.ReleaseMouseCapture();
 
         if (_dragging)
         {
@@ -594,9 +639,19 @@ public sealed class TaskbarWidgetWindow : Window
         e.Handled = true;
     }
 
-    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    private void OnLostCapture(object sender, MouseEventArgs e)
     {
-        base.OnMouseRightButtonUp(e);
+        // Capture taken away in the middle of a drag (Win+Tab, a system dialog): drop the drag.
+        if (_mouseDown)
+        {
+            _mouseDown = false;
+            _dragging = false;
+            Reposition();
+        }
+    }
+
+    private void OnRightUp(object sender, MouseButtonEventArgs e)
+    {
         ContextMenuRequested?.Invoke(this, EventArgs.Empty);
         e.Handled = true;
     }
