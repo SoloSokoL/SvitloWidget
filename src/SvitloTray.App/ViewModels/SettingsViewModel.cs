@@ -155,12 +155,20 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     {
         var region = OutageRegion.Find(_sourceId);
         var keep = region.NormalizeGroup(_lvivQueueGroup);
-        GroupOptions.Clear();
-        foreach (var g in region.Groups)
+        // Most operators share the same queues: leave the list alone so the ComboBox keeps its selection.
+        if (!GroupOptions.SequenceEqual(region.Groups))
         {
-            GroupOptions.Add(g);
+            GroupOptions.Clear();
+            foreach (var g in region.Groups)
+            {
+                GroupOptions.Add(g);
+            }
         }
 
+        // Clearing the list drops the ComboBox selection, and re-announcing the same value does not
+        // bring it back. Announce an empty value first, so the real one is seen as a change.
+        _lvivQueueGroup = string.Empty;
+        OnPropertyChanged(nameof(LvivQueueGroup));
         _lvivQueueGroup = keep;
         OnPropertyChanged(nameof(LvivQueueGroup));
     }
@@ -276,7 +284,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             PowerStatusKind.PowerOnFar => new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E)),
             PowerStatusKind.OutageApproaching => new SolidColorBrush(Color.FromRgb(0xFA, 0xCC, 0x15)),
-            PowerStatusKind.PowerOff => new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)),
+            PowerStatusKind.PowerOff or PowerStatusKind.OutageImminent => new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)),
             PowerStatusKind.EmergencyOutage => new SolidColorBrush(Color.FromRgb(0xF9, 0x73, 0x16)),
             _ => new SolidColorBrush(Color.FromRgb(0x9C, 0xA3, 0xAF))
         };

@@ -39,7 +39,6 @@ internal sealed class BlastOverlayWindow : Window
     private readonly Ellipse _flash = new() { IsHitTestVisible = false };
     private readonly Ellipse[] _rings = new Ellipse[2];
     private readonly List<Spark> _sparks = [];
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly Stopwatch _clock = new();
     private readonly Action<double>? _onFrame;
     private readonly Action? _onDone;
@@ -136,7 +135,6 @@ internal sealed class BlastOverlayWindow : Window
             _canvas.Children.Add(spark.Shape);
         }
 
-        _timer.Tick += (_, _) => Frame();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -161,14 +159,16 @@ internal sealed class BlastOverlayWindow : Window
 
         _clock.Start();
         Frame();
-        _timer.Start();
+        CompositionTarget.Rendering += OnRendering;
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        _timer.Stop();
+        CompositionTarget.Rendering -= OnRendering;
         base.OnClosed(e);
     }
+
+    private void OnRendering(object? sender, EventArgs e) => Frame();
 
     private void Frame()
     {
@@ -183,7 +183,6 @@ internal sealed class BlastOverlayWindow : Window
         if (t >= Duration)
         {
             _finished = true;
-            _timer.Stop();
             _onDone?.Invoke();
             Close();
             return;

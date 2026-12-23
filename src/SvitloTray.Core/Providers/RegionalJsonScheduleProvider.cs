@@ -1,5 +1,6 @@
 using SvitloTray.Core.Models;
 
+using System.Text.Json;
 namespace SvitloTray.Core.Providers;
 
 /// <summary>Fetches and caches the schedule of one region from the open JSON feed.</summary>
@@ -31,6 +32,39 @@ public sealed class RegionalJsonScheduleProvider : IPowerScheduleProvider
         _lastFetch = DateTimeOffset.MinValue;
     }
 
+    // The operator's own API first (when there is one), the GitHub feed as a backup.
+    private async Task<ScheduleSnapshot> DownloadAsync(string group, DateTimeOffset now, CancellationToken token)
+    {
+        if (_region.DirectUrl is { } direct)
+        {
+            try
+            {
+                using var doc = await GetJsonAsync(direct.Replace("{group}", group), token).ConfigureAwait(false);
+                return direct.Contains("yasno", StringComparison.Ordinal)
+                    ? DirectSourceParsers.ParseYasno(doc.RootElement, _region.Name, group, now)
+                    : DirectSourceParsers.ParsePrykarpattia(doc.RootElement, _region.Name, group, now);
+            }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                // Fall through to the backup feed.
+            }
+        }
+
+        using var backup = await GetJsonAsync($"{_region.Url}?_={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}", token).ConfigureAwait(false);
+        return OeOutageDataParser.Parse(backup.RootElement, _region.Name, group, now);
+    }
+
+    // Parsed straight from the stream: no large temporary string for every refresh.
+    private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+    }
+
     public async Task<ScheduleSnapshot> GetScheduleAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         var group = _region.NormalizeGroup(_groupAccessor());
@@ -45,14 +79,7 @@ public sealed class RegionalJsonScheduleProvider : IPowerScheduleProvider
             if (Fresh()) return _cached!;
             try
             {
-                var url = $"{_region.Url}?_={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
-                using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
-                _cached = OeOutageDataParser.Parse(json, _region.Name, group, now);
+                _cached = await DownloadAsync(group, now, cancellationToken).ConfigureAwait(false);
                 _cachedGroup = group;
                 _lastFetch = now;
                 return _cached;

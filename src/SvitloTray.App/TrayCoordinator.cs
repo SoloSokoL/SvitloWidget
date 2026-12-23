@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using SvitloTray.App.Tray;
 using SvitloTray.App.ViewModels;
@@ -51,7 +52,7 @@ public sealed class TrayCoordinator : IDisposable
 
     // Test mode (looping 8 h -> 0 animation).
     private bool _demoActive;
-    private DispatcherTimer? _demoTimer;
+    private TimeSpan _demoFrame;
     private readonly Stopwatch _demoClock = new();
     private int _demoCycle;
     private bool _demoBlasted;
@@ -274,18 +275,24 @@ public sealed class TrayCoordinator : IDisposable
             _demoCycle = 0;
             _demoBlasted = false;
             _demoClock.Restart();
-            _demoTimer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(16) };
-            _demoTimer.Tick += (_, _) => DemoTick();
-            _demoTimer.Start();
+            // Once per rendered frame; a Send-priority timer here starved WPF rendering.
+            CompositionTarget.Rendering += OnDemoFrame;
             DemoTick();
             return;
         }
 
-        _demoTimer?.Stop();
-        _demoTimer = null;
+        CompositionTarget.Rendering -= OnDemoFrame;
         _demoClock.Stop();
         _currentStatus = PowerStatusSnapshot.Empty("SvitloWidget");
         _ = RefreshAsync();
+    }
+
+    private void OnDemoFrame(object? sender, EventArgs e)
+    {
+        var time = ((RenderingEventArgs)e).RenderingTime;
+        if (time == _demoFrame) return;
+        _demoFrame = time;
+        DemoTick();
     }
 
     private void DemoTick()
@@ -337,6 +344,7 @@ public sealed class TrayCoordinator : IDisposable
                 _httpClient, region,
                 () => _settingsService.Current.LvivQueueGroup,
                 () => TimeSpan.FromSeconds(Math.Clamp(_settingsService.Current.RefreshIntervalSeconds, 30, 3600)));
+            _regionProviders.Clear(); // keep only the selected source in memory
             _regionProviders[region.Id] = provider;
         }
 
@@ -577,7 +585,7 @@ public sealed class TrayCoordinator : IDisposable
     {
         _timer.Stop();
         _updateTimer.Stop();
-        _demoTimer?.Stop();
+        CompositionTarget.Rendering -= OnDemoFrame;
         _widget?.Shutdown();
         _tray.Dispose();
         _settingsWindow?.ForceClose();

@@ -13,10 +13,15 @@ public static class OeOutageDataParser
     public static ScheduleSnapshot Parse(string json, string regionName, string queueGroup, DateTimeOffset now)
     {
         using var doc = JsonDocument.Parse(json);
+        return Parse(doc.RootElement, regionName, queueGroup, now);
+    }
+
+    public static ScheduleSnapshot Parse(JsonElement root, string regionName, string queueGroup, DateTimeOffset now)
+    {
         var halves = new List<(DateTimeOffset Start, bool Off)>();
         string? updated = null;
 
-        if (doc.RootElement.TryGetProperty("fact", out var fact) &&
+        if (root.TryGetProperty("fact", out var fact) &&
             fact.TryGetProperty("data", out var days) && days.ValueKind == JsonValueKind.Object)
         {
             if (fact.TryGetProperty("update", out var upd) && upd.ValueKind == JsonValueKind.String)
