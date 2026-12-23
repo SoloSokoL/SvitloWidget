@@ -1,6 +1,6 @@
 #define MyAppName "SvitloWidget"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.4"
+  #define MyAppVersion "1.1.5"
 #endif
 #define MyAppPublisher "SvitloWidget"
 #define MyAppExeName "SvitloWidget.exe"

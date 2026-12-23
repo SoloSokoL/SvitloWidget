@@ -27,8 +27,8 @@ public sealed class RegionalJsonScheduleProvider : IPowerScheduleProvider
 
     public void InvalidateCache()
     {
+        // Only forces a new download: the last good copy stays as a fallback when there is no internet.
         _lastFetch = DateTimeOffset.MinValue;
-        _cached = null;
     }
 
     public async Task<ScheduleSnapshot> GetScheduleAsync(DateTimeOffset now, CancellationToken cancellationToken = default)

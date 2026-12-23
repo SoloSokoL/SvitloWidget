@@ -41,6 +41,7 @@ public sealed class TrayCoordinator : IDisposable
     private bool _suppressSettingsRefresh;
     private TaskbarWidgetWindow? _widget;
     private ScheduleSnapshot? _lastSchedule;
+    private string? _scheduleKey; // source + queue that _lastSchedule belongs to
     private Task? _fetchTask;
     private DateTimeOffset _nextFetchCheck = DateTimeOffset.MinValue;
     private int _generation;
@@ -104,7 +105,15 @@ public sealed class TrayCoordinator : IDisposable
             SaveWithoutRefresh(current);
             _widget?.SetOffset(null);
         };
-        _tray.DragModeToggleRequested += (_, _) => SetDragMode(!_tray.DragModeActive);
+        _tray.ResetWidgetSizeRequested += (_, _) =>
+        {
+            var current = _settingsService.Current;
+            current.WidgetWidthDip = null;
+            current.WidgetSizeDip = new AppSettings().WidgetSizeDip;
+            SaveWithoutRefresh(current);
+            _widget?.ResetSize(current.WidgetSizeDip);
+        };
+        _tray.MoveWidgetRequested += (_, _) => _widget?.BeginEdit();
         _tray.OpenSettingsRequested += (_, _) => ShowSettings();
         _tray.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
         _tray.RefreshRequested += async (_, _) =>
@@ -196,6 +205,10 @@ public sealed class TrayCoordinator : IDisposable
         {
             _settingsService.Save(settings);
         }
+        catch (Exception ex)
+        {
+            Diag.Log("Settings: cannot save: " + ex.Message);
+        }
         finally
         {
             _suppressSettingsRefresh = false;
@@ -212,14 +225,15 @@ public sealed class TrayCoordinator : IDisposable
         {
             if (_widget is null)
             {
-                _widget = new TaskbarWidgetWindow(settings.WidgetSizeDip, settings.WidgetOffsetX, _currentStatus);
+                _widget = new TaskbarWidgetWindow(settings.WidgetSizeDip, settings.WidgetWidthDip, settings.WidgetOffsetX, _currentStatus);
                 _widget.Clicked += (_, _) => ShowSettings();
-                _widget.DragModeEnded += (_, _) => _tray.DragModeActive = false;
                 _widget.ContextMenuRequested += (_, _) => _tray.ShowContextMenu();
-                _widget.OffsetChanged += (_, offset) =>
+                _widget.PlacementChanged += (_, placement) =>
                 {
                     var current = _settingsService.Current;
-                    current.WidgetOffsetX = offset;
+                    current.WidgetOffsetX = placement.Offset;
+                    current.WidgetWidthDip = placement.Width;
+                    current.WidgetSizeDip = placement.Height;
                     SaveWithoutRefresh(current);
                 };
                 _widget.SetSelfClock(!_demoActive);
@@ -236,7 +250,6 @@ public sealed class TrayCoordinator : IDisposable
                 _widget = null;
             }
 
-            _tray.DragModeActive = false;
 
             _tray.SetIconVisible(true);
         }
@@ -307,12 +320,6 @@ public sealed class TrayCoordinator : IDisposable
         }
     }
 
-    private void SetDragMode(bool enabled)
-    {
-        _tray.DragModeActive = enabled && _widget is not null;
-        _widget?.SetDragMode(_tray.DragModeActive);
-    }
-
     private void InvalidateProviders()
     {
         _lvivProvider.InvalidateCache();
@@ -339,7 +346,12 @@ public sealed class TrayCoordinator : IDisposable
     private void InvalidateSchedule()
     {
         _generation++;
-        _lastSchedule = null;
+        // Another source or queue makes the old schedule wrong; otherwise keep it until a new one arrives.
+        if (_scheduleKey != CurrentScheduleKey())
+        {
+            _lastSchedule = null;
+        }
+
         _fetchTask = null;
         InvalidateProviders();
     }
@@ -437,7 +449,7 @@ public sealed class TrayCoordinator : IDisposable
         if (_fetchTask is null || (_fetchTask.IsCompleted && now >= _nextFetchCheck))
         {
             _nextFetchCheck = now.AddSeconds(_lastSchedule is null ? 3 : 10);
-            _fetchTask = FetchAsync(provider, now, _generation);
+            _fetchTask = FetchAsync(provider, now, _generation, CurrentScheduleKey());
         }
 
         if (_fetchTask.IsCompleted)
@@ -481,20 +493,43 @@ public sealed class TrayCoordinator : IDisposable
         CheckWarnings(nextStatus, settings);
     }
 
-    private async Task FetchAsync(IPowerScheduleProvider provider, DateTimeOffset now, int generation)
+    private async Task FetchAsync(IPowerScheduleProvider provider, DateTimeOffset now, int generation, string key)
     {
         try
         {
             var schedule = await provider.GetScheduleAsync(now);
-            if (generation == _generation)
+            if (generation != _generation)
             {
-                _lastSchedule = schedule;
+                return;
+            }
+
+            var changed = _lastSchedule is { } old && _scheduleKey == key && !SameSchedule(old, schedule, now);
+            _lastSchedule = schedule;
+            _scheduleKey = key;
+
+            var settings = _settingsService.Current;
+            if (changed && settings.NotificationsEnabled && settings.NotifyOnScheduleChange)
+            {
+                _notificationService.ShowToast("Графік змінився", "Графік відключень оновлено. Перевірте новий час.");
             }
         }
         catch
         {
             // Keep the previous schedule.
         }
+    }
+
+    private string CurrentScheduleKey() =>
+        $"{_settingsService.Current.SourceId}|{_settingsService.Current.LvivQueueGroup}";
+
+    /// <summary>Compares only what is still ahead, so passed outages and midnight do not count as a change.</summary>
+    private static bool SameSchedule(ScheduleSnapshot a, ScheduleSnapshot b, DateTimeOffset now)
+    {
+        IEnumerable<(DateTimeOffset, DateTimeOffset)> Ahead(ScheduleSnapshot s) => s.Outages
+            .Where(o => o.End > now)
+            .Select(o => (o.Start > now ? o.Start : now, o.End));
+
+        return a.IsEmergencyActive == b.IsEmergencyActive && Ahead(a).SequenceEqual(Ahead(b));
     }
 
     /// <summary>Toast for each configured "N minutes before" warning, once per outage.</summary>

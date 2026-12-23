@@ -61,7 +61,10 @@ public sealed class JsonSettingsService : ISettingsService
         }
 
         var json = JsonSerializer.Serialize(settings, SerializerOptions);
-        File.WriteAllText(_settingsFilePath, json);
+        // Write next to the file, then swap: a crash mid-write must not wipe the settings.
+        var temp = _settingsFilePath + ".tmp";
+        File.WriteAllText(temp, json);
+        File.Move(temp, _settingsFilePath, overwrite: true);
         Current = settings;
         SettingsChanged?.Invoke(this, settings);
     }
@@ -85,5 +88,9 @@ public sealed class JsonSettingsService : ISettingsService
         settings.ManualOutages ??= [];
 
         settings.WidgetSizeDip = Math.Clamp(settings.WidgetSizeDip, 16, 48);
+        if (settings.WidgetWidthDip is { } width)
+        {
+            settings.WidgetWidthDip = Math.Clamp(width, 44, 200);
+        }
     }
 }

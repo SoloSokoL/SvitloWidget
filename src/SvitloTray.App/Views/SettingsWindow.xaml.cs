@@ -21,6 +21,14 @@ public partial class SettingsWindow : Window
         _viewModel = viewModel;
         viewModel.Saved += OnSaved;
 
+        // Laid out off screen, then moved to the centre once the height (SizeToContent) is known: no visible jump.
+        ContentRendered += (_, _) =>
+        {
+            var area = SystemParameters.WorkArea;
+            Left = area.Left + (area.Width - ActualWidth) / 2;
+            Top = area.Top + Math.Max(0, (area.Height - ActualHeight) / 2);
+        };
+
         // Drop-down popups live in their own window: give them the same (opaque) colour as this window.
         Loaded += (_, _) =>
         {

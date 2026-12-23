@@ -43,6 +43,9 @@ public sealed class AppSettings
 
     public string LvivQueueGroup { get; set; } = "1.1";
 
+    /// <summary>Last queue chosen for each source, so switching regions does not lose it.</summary>
+    public Dictionary<string, string> QueueBySource { get; set; } = [];
+
     public int RefreshIntervalSeconds { get; set; } = 120;
 
     public MockScenario MockScenario { get; set; } = MockScenario.PowerOnFar;
@@ -58,6 +61,7 @@ public sealed class AppSettings
     public bool NotifyOnOutageStart { get; set; } = true;
     public bool NotifyOnPowerRestored { get; set; } = true;
     public bool NotifyOnEmergency { get; set; } = true;
+    public bool NotifyOnScheduleChange { get; set; } = true;
 
     public bool StartWithWindows { get; set; } = false;
 
@@ -79,8 +83,11 @@ public sealed class AppSettings
     /// </summary>
     public bool ShowTaskbarWidget { get; set; } = true;
 
-    /// <summary>Widget height in device-independent pixels (width is about 2.1x).</summary>
-    public double WidgetSizeDip { get; set; } = 34;
+    /// <summary>Widget height in device-independent pixels .</summary>
+    public double WidgetSizeDip { get; set; } = 28;
+
+    /// <summary>Widget width (DIP) set by the user. null = about 2.1x the height.</summary>
+    public double? WidgetWidthDip { get; set; }
 
     /// <summary>Widget left offset from the taskbar's left edge (DIP). null = next to the notification area.</summary>
     public double? WidgetOffsetX { get; set; }

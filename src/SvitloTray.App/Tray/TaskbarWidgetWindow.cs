@@ -12,13 +12,18 @@ namespace SvitloTray.App.Tray;
 /// <summary>
 /// Borderless, non-activating strip that lives inside the Windows taskbar (a real child window of Shell_TrayWnd):
 /// a thin progress bar on top (how much time is left) and the countdown timer below it.
-/// It can be dragged horizontally along the taskbar; the position is reported via <see cref="OffsetChanged"/>.
+/// With the mouse it can be moved along the taskbar and resized; the result is reported via <see cref="PlacementChanged"/>.
 /// Being part of the taskbar, it is shown in Win+Tab / Alt+Tab and is covered by full-screen apps together with
 /// the taskbar, without any hiding or z-order chasing on our side.
 /// </summary>
 public sealed class TaskbarWidgetWindow
 {
     private const double WidthToHeight = 2.1;
+    private const double MinHeight = 20, MaxHeight = 48, MinWidth = 44, MaxWidth = 200;
+
+
+    [Flags]
+    private enum Zone { Move = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
 
     private static readonly FontFamily DigitsFont = new("Bahnschrift SemiBold, Bahnschrift, Segoe UI");
 
@@ -53,15 +58,21 @@ public sealed class TaskbarWidgetWindow
     private bool _closed;
     private string? _lastCreateError;
 
-    private readonly double _sizeDip;
+    private double _sizeDip;
+    private double? _widthDip; // null = proportional to the height
+    private Zone _zone;
+    private double _downWidthDip;
+    private double _downHeightDip;
+    private double? _downWidthSetting;
+    private readonly Grid _grips = new() { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     private double? _offsetDip;
     private PowerStatusSnapshot _status;
     private bool _lightTheme = true;
 
     private IntPtr _hwnd;
     private bool _mouseDown;
+    private bool _editing; // switched on from the menu; a plain click switches it off
     private bool _dragging;
-    private bool _dragEnabled;
     private readonly Border _dragFrame = new()
     {
         BorderThickness = new Thickness(1.5),
@@ -73,15 +84,18 @@ public sealed class TaskbarWidgetWindow
     private NativeMethods.POINT _downCursor;
     private int _downLeft;
 
-    public TaskbarWidgetWindow(double sizeDip, double? offsetDip, PowerStatusSnapshot status)
+    private double WidthDip => _widthDip ?? _sizeDip * WidthToHeight;
+
+    public TaskbarWidgetWindow(double sizeDip, double? widthDip, double? offsetDip, PowerStatusSnapshot status)
     {
         _sizeDip = sizeDip;
+        _widthDip = widthDip;
         _offsetDip = offsetDip;
         _status = status;
 
         // Bahnschrift (DIN-style, ships with Windows 10/11): fixed-width digits, looks like a clock face.
         _text.FontFamily = DigitsFont;
-        _text.FontSize = Math.Max(12, sizeDip * 0.44);
+        ApplyFontSize();
         System.Windows.Documents.Typography.SetNumeralAlignment(_text, FontNumeralAlignment.Tabular);
         TextOptions.SetTextFormattingMode(_text, TextFormattingMode.Display);
         TextOptions.SetTextRenderingMode(_text, TextRenderingMode.Grayscale);
@@ -98,6 +112,22 @@ public sealed class TaskbarWidgetWindow
         Grid.SetRow(_text, 1);
         _root.Children.Add(_dragFrame);
         Grid.SetRowSpan(_dragFrame, 2);
+        // Small handles on both sides show that the edges can be pulled.
+        foreach (var side in new[] { HorizontalAlignment.Left, HorizontalAlignment.Right })
+        {
+            _grips.Children.Add(new Border
+            {
+                Width = 3,
+                Height = 12,
+                CornerRadius = new CornerRadius(1.5),
+                Background = _textBrush,
+                HorizontalAlignment = side,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
+        _root.Children.Add(_grips);
+        Grid.SetRowSpan(_grips, 2);
         // Almost-transparent (alpha 1) so that the whole rectangle receives mouse clicks.
         _surface = new Border
         {
@@ -111,7 +141,9 @@ public sealed class TaskbarWidgetWindow
         _surface.MouseLeftButtonUp += OnLeftUp;
         _surface.MouseRightButtonUp += OnRightUp;
         _surface.LostMouseCapture += OnLostCapture;
+        _surface.MouseWheel += OnWheel;
 
+        _dragFrame.BorderBrush = _fillBrush;
         ApplyVisuals();
 
         // Send priority + wall-clock based re-arming: the countdown is never starved by rendering/input work
@@ -127,20 +159,8 @@ public sealed class TaskbarWidgetWindow
 
     public event EventHandler? Clicked;
     public event EventHandler? ContextMenuRequested;
-    public event EventHandler<double>? OffsetChanged;
-
-    /// <summary>Raised when dragging is switched off after the widget was dropped.</summary>
-    public event EventHandler? DragModeEnded;
-
-    public bool DragEnabled => _dragEnabled;
-
-    public void SetDragMode(bool enabled)
-    {
-        _dragEnabled = enabled;
-        _dragFrame.BorderBrush = new SolidColorBrush(StatusPalette.For(_status));
-        _dragFrame.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        _surface.Cursor = enabled ? Cursors.SizeWE : Cursors.Arrow;
-    }
+    /// <summary>Position or size changed by the user: offset (null = automatic), width (null = proportional), height.</summary>
+    public event EventHandler<(double? Offset, double? Width, double Height)>? PlacementChanged;
 
     public void Show()
     {
@@ -155,15 +175,34 @@ public sealed class TaskbarWidgetWindow
     {
         _status = status;
         ApplyVisuals();
-        if (_dragEnabled)
-        {
-            _dragFrame.BorderBrush = new SolidColorBrush(StatusPalette.For(_status));
-        }
+        _dragFrame.BorderBrush = _fillBrush;
+    }
+
+    /// <summary>Shows the frame and allows dragging/resizing until the next plain click.</summary>
+    public void BeginEdit()
+    {
+        _ = NativeMethods.GetAsyncKeyState(0x01); // forget the click on the menu item
+        SetEditing(true);
+    }
+
+    private void SetEditing(bool editing)
+    {
+        _editing = editing;
+        ShowHandles(editing);
+        _surface.Cursor = editing ? Cursors.SizeAll : null;
     }
 
     public void SetOffset(double? offsetDip)
     {
         _offsetDip = offsetDip;
+        Reposition();
+    }
+
+    public void ResetSize(double height)
+    {
+        _widthDip = null;
+        _sizeDip = height;
+        ApplyFontSize();
         Reposition();
     }
 
@@ -192,7 +231,7 @@ public sealed class TaskbarWidgetWindow
         }
 
         var overlay = new BlastOverlayWindow(
-            _sizeDip * WidthToHeight, _sizeDip, Scale, (r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2, ShakeFrame, () => { });
+            WidthDip, _sizeDip, Scale, (r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2, ShakeFrame, () => { });
         _blast = overlay;
         overlay.Closed += (_, _) =>
         {
@@ -313,15 +352,15 @@ public sealed class TaskbarWidgetWindow
             : "--:--";
         if (text != _lastText)
         {
-            // The long caption must fit the small widget: use a smaller font than for the digits.
-            var size = Math.Max(12, _sizeDip * 0.44);
-            _text.FontFamily = DigitsFont;
-            _text.FontSize = size;
             _text.Text = text;
 
             _lastText = text;
         }
     }
+
+    // Follows the height, but shrinks when the widget is too narrow for "0:00:00".
+    private void ApplyFontSize() =>
+        _text.FontSize = Math.Max(9, Math.Min(_sizeDip * 0.44, (WidthDip - 6) / 4.2));
 
     /// <summary>Creates the child window inside the taskbar; true when it was (re)created just now.</summary>
     private bool EnsureCreated()
@@ -410,7 +449,7 @@ public sealed class TaskbarWidgetWindow
 
     private int HeightPx => Math.Max(16, (int)Math.Round(_sizeDip * Scale));
 
-    private int WidthPx => Math.Max(32, (int)Math.Round(_sizeDip * WidthToHeight * Scale));
+    private int WidthPx => Math.Max(32, (int)Math.Round(WidthDip * Scale));
 
     private void Tick()
     {
@@ -444,6 +483,15 @@ public sealed class TaskbarWidgetWindow
 
     private void FastCheck()
     {
+        // A click anywhere else ends the edit mode. Polled: such clicks never reach this window.
+        if (_editing && !_mouseDown &&
+            (NativeMethods.GetAsyncKeyState(0x01 /* left button */) & 0x8001) != 0 &&
+            NativeMethods.GetCursorPos(out var cursor) && NativeMethods.GetWindowRect(_hwnd, out var own) &&
+            (cursor.X < own.Left || cursor.X >= own.Right || cursor.Y < own.Top || cursor.Y >= own.Bottom))
+        {
+            SetEditing(false);
+        }
+
         if (EnsureCreated())
         {
             _dragging = false;
@@ -564,48 +612,129 @@ public sealed class TaskbarWidgetWindow
         NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, _baseX + _shakeX, _baseY + _shakeY, w, h, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
     }
 
+    private void ShowHandles(bool visible) =>
+        _dragFrame.Visibility = _grips.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private Zone HitZone(Point p)
+    {
+        var zone = Zone.Move;
+        var side = Math.Min(10, _surface.ActualWidth / 4);
+        var edge = Math.Min(7, _surface.ActualHeight / 4);
+        if (p.X <= side) zone |= Zone.Left;
+        else if (p.X >= _surface.ActualWidth - side) zone |= Zone.Right;
+        if (p.Y <= edge) zone |= Zone.Top;
+        else if (p.Y >= _surface.ActualHeight - edge) zone |= Zone.Bottom;
+        return zone;
+    }
+
+    private static Cursor CursorFor(Zone zone) => zone switch
+    {
+        Zone.Left or Zone.Right => Cursors.SizeWE,
+        Zone.Top or Zone.Bottom => Cursors.SizeNS,
+        Zone.Left | Zone.Top or Zone.Right | Zone.Bottom => Cursors.SizeNWSE,
+        Zone.Right | Zone.Top or Zone.Left | Zone.Bottom => Cursors.SizeNESW,
+        _ => Cursors.SizeAll
+    };
+
     private void OnLeftDown(object sender, MouseButtonEventArgs e)
     {
+        e.Handled = true;
+
         NativeMethods.GetCursorPos(out _downCursor);
         NativeMethods.GetWindowRect(_hwnd, out var r);
         _downLeft = r.Left;
+        _downWidthDip = WidthDip;
+        _downHeightDip = _sizeDip;
+        _downWidthSetting = _widthDip;
+        _zone = HitZone(e.GetPosition(_surface));
         _mouseDown = true;
         _dragging = false;
         _surface.CaptureMouse();
-        e.Handled = true;
     }
 
     private void OnDragMove(object sender, MouseEventArgs e)
     {
-        if (!_mouseDown || !_dragEnabled)
+        if (!_mouseDown)
         {
+            if (_editing)
+            {
+                _surface.Cursor = CursorFor(HitZone(e.GetPosition(_surface)));
+            }
+
             return;
         }
 
         NativeMethods.GetCursorPos(out var p);
         var dx = p.X - _downCursor.X;
-        if (!_dragging && Math.Abs(dx) < 4)
+        var dy = p.Y - _downCursor.Y;
+        if (!_dragging && Math.Abs(dx) < 4 && Math.Abs(dy) < 4)
         {
             return;
         }
 
-        if (!TryGetTaskbar(out var tb))
+        if (!_editing || !TryGetTaskbar(out var tb))
         {
             return;
         }
 
         _dragging = true;
-        NativeMethods.GetWindowRect(_hwnd, out var wr);
-        var x = Math.Clamp(_downLeft + dx, tb.Left, Math.Max(tb.Left, tb.Right - (wr.Right - wr.Left)));
-        var client = ToTaskbar(x, wr.Top);
+        var scale = Scale;
+
+        // The widget stays vertically centred, so one pulled pixel changes the height by two.
+        if (_zone.HasFlag(Zone.Top) || _zone.HasFlag(Zone.Bottom))
+        {
+            var grow = (_zone.HasFlag(Zone.Top) ? -dy : dy) * 2 / scale;
+            _widthDip = _downWidthDip; // pulling the height must not change the width
+            _sizeDip = Math.Clamp(_downHeightDip + grow, MinHeight, MaxHeight);
+        }
+
+        if (_zone.HasFlag(Zone.Left) || _zone.HasFlag(Zone.Right))
+        {
+            var grow = (_zone.HasFlag(Zone.Left) ? -dx : dx) / scale;
+            _widthDip = Math.Clamp(_downWidthDip + grow, MinWidth, MaxWidth);
+        }
+
+        ApplyFontSize();
+
+        // Pulling the left edge keeps the right edge in place.
+        var x = _zone == Zone.Move ? _downLeft + dx
+            : _zone.HasFlag(Zone.Left) ? _downLeft + (int)Math.Round((_downWidthDip - WidthDip) * scale)
+            : _downLeft;
+        var w = WidthPx;
+        var h = HeightPx;
+        x = Math.Clamp(x, tb.Left, Math.Max(tb.Left, tb.Right - w));
+        var client = ToTaskbar(x, tb.Top + ((tb.Bottom - tb.Top) - h) / 2);
+        _baseX = client.X;
+        _baseY = client.Y;
         NativeMethods.SetWindowPos(
-            _hwnd,
-            IntPtr.Zero,
-            client.X,
-            client.Y,
-            0,
-            0,
-            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+            _hwnd, IntPtr.Zero, client.X, client.Y, w, h,
+            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+    }
+
+    private void OnWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!_editing || _mouseDown || e.Delta == 0)
+        {
+            return;
+        }
+
+        var oldWidth = WidthDip;
+        var height = Math.Clamp(_sizeDip + (Math.Sign(e.Delta) * 2), MinHeight, MaxHeight);
+        if (_widthDip is { } width)
+        {
+            _widthDip = Math.Clamp(width * height / _sizeDip, MinWidth, MaxWidth);
+        }
+
+        _sizeDip = height;
+        if (_offsetDip is { } offset)
+        {
+            _offsetDip = offset - ((WidthDip - oldWidth) / 2); // grow around the centre
+        }
+
+        ApplyFontSize();
+        Reposition();
+        PlacementChanged?.Invoke(this, (_offsetDip, _widthDip, _sizeDip));
+        e.Handled = true;
     }
 
     private void OnLeftUp(object sender, MouseButtonEventArgs e)
@@ -621,17 +750,18 @@ public sealed class TaskbarWidgetWindow
         if (_dragging)
         {
             _dragging = false;
+            SetEditing(false); // released after moving/resizing: done
             if (TryGetTaskbar(out var tb) && NativeMethods.GetWindowRect(_hwnd, out var wr))
             {
                 _offsetDip = (wr.Left - tb.Left) / Scale;
-                OffsetChanged?.Invoke(this, _offsetDip.Value);
+                PlacementChanged?.Invoke(this, (_offsetDip, _widthDip, _sizeDip));
             }
-
-            // One drag, then the widget locks again.
-            SetDragMode(false);
-            DragModeEnded?.Invoke(this, EventArgs.Empty);
         }
-        else if (!_dragEnabled)
+        else if (_editing)
+        {
+            SetEditing(false);
+        }
+        else
         {
             Clicked?.Invoke(this, EventArgs.Empty);
         }
@@ -646,12 +776,17 @@ public sealed class TaskbarWidgetWindow
         {
             _mouseDown = false;
             _dragging = false;
+            _sizeDip = _downHeightDip; // an interrupted resize is not saved: go back
+            _widthDip = _downWidthSetting;
+            ApplyFontSize();
+            SetEditing(false);
             Reposition();
         }
     }
 
     private void OnRightUp(object sender, MouseButtonEventArgs e)
     {
+        SetEditing(false);
         ContextMenuRequested?.Invoke(this, EventArgs.Empty);
         e.Handled = true;
     }

@@ -45,6 +45,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private bool _notificationsEnabled;
     private bool _startWithWindows;
     private bool _autoUpdateEnabled = true;
+    private bool _notifyOnScheduleChange = true;
     private bool _demoUnlocked;
     private bool _demoActive;
     private bool _suppressDemoEvent;
@@ -130,13 +131,21 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     private string _sourceId = OutageRegion.LvivOfficialId;
+    private Dictionary<string, string> _queueBySource = [];
     public string SourceId
     {
         get => _sourceId;
         set
         {
+            var previous = _sourceId;
             if (SetField(ref _sourceId, value))
             {
+                _queueBySource[previous] = _lvivQueueGroup;
+                if (_queueBySource.TryGetValue(value, out var saved))
+                {
+                    _lvivQueueGroup = saved;
+                }
+
                 UpdateGroupOptions();
             }
         }
@@ -193,6 +202,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         set => SetField(ref _notificationsEnabled, value);
     }
 
+    public bool NotifyOnScheduleChange
+    {
+        get => _notifyOnScheduleChange;
+        set => SetField(ref _notifyOnScheduleChange, value);
+    }
+
     public bool AutoUpdateEnabled
     {
         get => _autoUpdateEnabled;
@@ -234,6 +249,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         var current = _settingsService.Current;
         SourceId = OutageRegion.Find(current.SourceId).Id;
         LvivQueueGroup = current.LvivQueueGroup;
+        _queueBySource = new(current.QueueBySource ?? []);
         RefreshIntervalSeconds = current.RefreshIntervalSeconds;
         Warnings.Clear();
         foreach (var m in current.WarningMinutes.OrderByDescending(m => m))
@@ -243,6 +259,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
         NotificationsEnabled = current.NotificationsEnabled;
         AutoUpdateEnabled = current.AutoUpdateEnabled;
+        NotifyOnScheduleChange = current.NotifyOnScheduleChange;
         StartWithWindows = _startupService.IsEnabled() || current.StartWithWindows;
     }
 
@@ -289,11 +306,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private void Save()
     {
         var current = _settingsService.Current;
+        _queueBySource[SourceId] = LvivQueueGroup;
         var updated = new AppSettings
         {
             ProviderKind = ScheduleProviderKind.LvivOblenergo,
             SourceId = SourceId,
             LvivQueueGroup = OutageRegion.Find(SourceId).NormalizeGroup(LvivQueueGroup),
+            QueueBySource = new(_queueBySource),
             RefreshIntervalSeconds = RefreshIntervalSeconds,
             MockScenario = current.MockScenario,
             WarningMinutes = Warnings.OrderByDescending(m => m).ToList(),
@@ -302,12 +321,14 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             NotifyOnOutageStart = current.NotifyOnOutageStart,
             NotifyOnPowerRestored = current.NotifyOnPowerRestored,
             NotifyOnEmergency = current.NotifyOnEmergency,
+            NotifyOnScheduleChange = NotifyOnScheduleChange,
             StartWithWindows = StartWithWindows,
             AutoUpdateEnabled = AutoUpdateEnabled,
             ManualEmergencyActive = current.ManualEmergencyActive,
             ManualOutages = current.ManualOutages,
             ShowTaskbarWidget = current.ShowTaskbarWidget,
             WidgetSizeDip = current.WidgetSizeDip,
+            WidgetWidthDip = current.WidgetWidthDip,
             WidgetOffsetX = current.WidgetOffsetX
         };
 

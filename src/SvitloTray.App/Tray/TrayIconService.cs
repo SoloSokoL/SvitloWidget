@@ -51,13 +51,12 @@ public sealed class TrayIconService : IDisposable
     public event EventHandler? RefreshRequested;
     public event EventHandler? DisplayModeToggleRequested;
     public event EventHandler? ResetWidgetPositionRequested;
-    public event EventHandler? DragModeToggleRequested;
+    public event EventHandler? ResetWidgetSizeRequested;
+    public event EventHandler? MoveWidgetRequested;
 
     /// <summary>true while the taskbar widget is shown instead of the notification-area icon (affects the menu only).</summary>
     public bool WidgetModeActive { get; set; }
 
-    /// <summary>true while the widget can be dragged (changes the menu item text).</summary>
-    public bool DragModeActive { get; set; }
 
     private TextBlock? _menuTimer;
     private TextBlock? _menuTitle;
@@ -290,10 +289,8 @@ public sealed class TrayIconService : IDisposable
 
         if (WidgetModeActive)
         {
-            menu.Items.Add(CreateItem(
-                DragModeActive ? "\uE73E" : "\uE7C2",
-                DragModeActive ? "Закріпити віджет" : "Перетягнути віджет",
-                () => DragModeToggleRequested?.Invoke(this, EventArgs.Empty)));
+            menu.Items.Add(CreateItem("\uE7C2", "Перетягнути/збільшити віджет", () => MoveWidgetRequested?.Invoke(this, EventArgs.Empty)));
+            menu.Items.Add(CreateItem("\uE72C", "Скинути розмір віджета", () => ResetWidgetSizeRequested?.Invoke(this, EventArgs.Empty)));
             menu.Items.Add(CreateItem("\uE7A7", "Скинути положення віджета", () => ResetWidgetPositionRequested?.Invoke(this, EventArgs.Empty)));
         }
 

@@ -35,8 +35,8 @@ public sealed class LvivOblenergoScheduleProvider : IPowerScheduleProvider
 
     public void InvalidateCache()
     {
+        // Only forces a new download: the last good copy stays as a fallback when there is no internet.
         _lastFetchAt = DateTimeOffset.MinValue;
-        _cachedSnapshot = null;
     }
 
     public async Task<ScheduleSnapshot> GetScheduleAsync(DateTimeOffset now, CancellationToken cancellationToken = default)

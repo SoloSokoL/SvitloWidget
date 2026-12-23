@@ -28,6 +28,17 @@ public sealed class PowerStateEvaluator : IPowerStateEvaluator
             .OrderBy(o => o.Start)
             .ToList();
 
+        // Back-to-back slots (e.g. 22:00-00:00 and 00:00-02:00) are one outage for the countdown.
+        for (var i = ordered.Count - 1; i > 0; i--)
+        {
+            var (first, second) = (ordered[i - 1], ordered[i]);
+            if (first.Kind == second.Kind && second.Start <= first.End)
+            {
+                ordered[i - 1] = first with { End = first.End > second.End ? first.End : second.End };
+                ordered.RemoveAt(i);
+            }
+        }
+
         var activeOutage = ordered.FirstOrDefault(o => o.Contains(now));
         var nextOutage = ordered.FirstOrDefault(o => o.Start > now);
 
