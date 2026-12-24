@@ -1,0 +1,429 @@
+<Window x:Class="SvitloWidget.App.Views.SettingsWindow"
+        Icon="/Assets/app.ico"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SvitloWidget.App.Views"
+        Title="SvitloWidget — Налаштування"
+        Width="460"
+        SizeToContent="Height"
+        MaxHeight="780"
+        ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
+        ShowInTaskbar="False"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        FontSize="13"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="B2V" />
+        <local:SubtractConverter x:Key="Sub20" Amount="20" />
+        <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Padding" Value="16" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="#22808080" />
+            <Setter Property="Background" Value="#0F808080" />
+        </Style>
+
+        <Style x:Key="CardIcon" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Opacity" Value="0.7" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Opacity" Value="0.7" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+
+
+        <!-- Popup background follows the window background (set in code-behind) -->
+        <SolidColorBrush x:Key="PopupBg" Color="#FAF8F2" />
+        <SolidColorBrush x:Key="AccentBar" Color="#F2B705" />
+
+        <Style x:Key="DropItem" TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <EventSetter Event="RequestBringIntoView" Handler="OnItemRequestBringIntoView" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd" Height="34" Margin="4,1" CornerRadius="6" Background="Transparent">
+                            <Grid>
+                                <Border x:Name="Bar" Width="3" Height="16" CornerRadius="2" Margin="3,0,0,0"
+                                        HorizontalAlignment="Left" Background="{StaticResource AccentBar}" Visibility="Collapsed" />
+                                <ContentPresenter Margin="14,0,10,0" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#22808080" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bar" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Bd" Property="Background" Value="#1A808080" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DropBox" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+            <Setter Property="ItemContainerStyle" Value="{StaticResource DropItem}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press" OverridesDefaultStyle="True"
+                                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Box" CornerRadius="8" BorderThickness="1"
+                                                BorderBrush="#33808080" Background="#14808080">
+                                            <Grid>
+                                                <TextBlock x:Name="Chevron" Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="11"
+                                                           Opacity="0.7" Margin="0,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                           RenderTransformOrigin="0.5,0.5">
+                                                    <TextBlock.RenderTransform><RotateTransform x:Name="Rot" Angle="0" /></TextBlock.RenderTransform>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Box" Property="Background" Value="#22808080" />
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentBar}" />
+                                                <Trigger.EnterActions>
+                                                    <BeginStoryboard><Storyboard>
+                                                        <DoubleAnimation Storyboard.TargetName="Rot" Storyboard.TargetProperty="Angle" To="180" Duration="0:0:0.18" />
+                                                    </Storyboard></BeginStoryboard>
+                                                </Trigger.EnterActions>
+                                                <Trigger.ExitActions>
+                                                    <BeginStoryboard><Storyboard>
+                                                        <DoubleAnimation Storyboard.TargetName="Rot" Storyboard.TargetProperty="Angle" To="0" Duration="0:0:0.18" />
+                                                    </Storyboard></BeginStoryboard>
+                                                </Trigger.ExitActions>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter Margin="14,0,34,0" IsHitTestVisible="False" VerticalAlignment="Center"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
+                            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
+                                   PopupAnimation="None" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   VerticalOffset="4" HorizontalOffset="0">
+                                <Border x:Name="Pop" Margin="10,2,10,12" CornerRadius="10" Padding="0"
+                                        MinWidth="{Binding ActualWidth, ElementName=Toggle, Converter={StaticResource Sub20}}"
+                                        MaxHeight="260" Opacity="0" RenderTransformOrigin="0.5,0"
+                                        Background="{DynamicResource PopupBg}" BorderThickness="1" BorderBrush="#33808080">
+                                    <Border.RenderTransform>
+                                        <TransformGroup>
+                                            <ScaleTransform ScaleY="0.94" />
+                                            <TranslateTransform Y="-6" />
+                                        </TransformGroup>
+                                    </Border.RenderTransform>
+                                    <Border.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.28" /></Border.Effect>
+                                    <Border.Triggers>
+                                        <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+                                            <BeginStoryboard><Storyboard>
+                                                <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.14" />
+                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="0" Duration="0:0:0.2">
+                                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.2">
+                                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard></BeginStoryboard>
+                                        </EventTrigger>
+                                    </Border.Triggers>
+                                    <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
+                                        <ItemsPresenter Margin="0,5" KeyboardNavigation.DirectionalNavigation="Contained" />
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Animated toggle switch -->
+        <Style x:Key="Switch" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter VerticalAlignment="Center" />
+                            <Border x:Name="Track" Grid.Column="1" Width="40" Height="20" CornerRadius="10"
+                                    Background="#55808080">
+                                <Ellipse x:Name="Knob" Width="12" Height="12" Fill="White"
+                                         HorizontalAlignment="Left" Margin="4,0,0,0">
+                                    <Ellipse.RenderTransform>
+                                        <TranslateTransform x:Name="KnobT" X="0" />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="KnobT" Storyboard.TargetProperty="X" To="20" Duration="0:0:0.18">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <ColorAnimation Storyboard.TargetName="Track" Storyboard.TargetProperty="Background.Color" To="#22C55E" Duration="0:0:0.18" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="KnobT" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.18">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <ColorAnimation Storyboard.TargetName="Track" Storyboard.TargetProperty="Background.Color" To="#55808080" Duration="0:0:0.18" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="RootPanel" Margin="20,18,20,18">
+
+            <!-- Header -->
+            <StackPanel Margin="2,0,0,14">
+                <TextBlock Text="Налаштування" FontSize="22" FontWeight="SemiBold" />
+                <TextBlock Text="Віджет відключень світла" FontSize="12" Opacity="0.6" Margin="0,2,0,0" />
+            </StackPanel>
+
+            <!-- Live status -->
+            <Border Margin="0,0,0,12" CornerRadius="10" BorderThickness="1" BorderBrush="#33808080" Background="#14808080"
+                    MouseLeftButtonUp="OnStatusPanelClicked">
+                <Grid>
+                    <Border Width="4" HorizontalAlignment="Left" CornerRadius="10,0,0,10" Background="{Binding LiveStatusBrush}" />
+                    <Grid Margin="18,14,16,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Grid Width="16" Height="16" Margin="0,0,12,0" VerticalAlignment="Center">
+                            <Ellipse Fill="{Binding LiveStatusBrush}" RenderTransformOrigin="0.5,0.5" Opacity="0">
+                                <Ellipse.RenderTransform><ScaleTransform x:Name="PulseScale" ScaleX="1" ScaleY="1" /></Ellipse.RenderTransform>
+                                <Ellipse.Triggers>
+                                    <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+                                        <BeginStoryboard>
+                                            <Storyboard RepeatBehavior="Forever">
+                                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="PulseScale" Storyboard.TargetProperty="ScaleX">
+                                                    <EasingDoubleKeyFrame KeyTime="0:0:0" Value="0.7"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                                                    <EasingDoubleKeyFrame KeyTime="0:0:2.2" Value="1.6"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                                                </DoubleAnimationUsingKeyFrames>
+                                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="PulseScale" Storyboard.TargetProperty="ScaleY">
+                                                    <EasingDoubleKeyFrame KeyTime="0:0:0" Value="0.7"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                                                    <EasingDoubleKeyFrame KeyTime="0:0:2.2" Value="1.6"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                                                </DoubleAnimationUsingKeyFrames>
+                                                <DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="Opacity">
+                                                    <EasingDoubleKeyFrame KeyTime="0:0:0" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                                                    <EasingDoubleKeyFrame KeyTime="0:0:0.6" Value="0.45"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                                                    <EasingDoubleKeyFrame KeyTime="0:0:2.2" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                                                </DoubleAnimationUsingKeyFrames>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </EventTrigger>
+                                </Ellipse.Triggers>
+                            </Ellipse>
+                            <Ellipse Width="10" Height="10" Fill="{Binding LiveStatusBrush}" />
+                        </Grid>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding LiveStatusTitle}" FontSize="14" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding LiveStatusDetail}" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding LiveCountdown}"
+                                   FontFamily="Bahnschrift SemiBold, Bahnschrift, Segoe UI Semibold"
+                                   FontSize="{Binding LiveCountdownSize}"
+                                   Foreground="{Binding LiveStatusBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="12,0,0,0" />
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Data source -->
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <TextBlock Text="&#xE774;" Style="{StaticResource CardIcon}" />
+                        <TextBlock Text="Джерело даних" Style="{StaticResource CardTitle}" />
+                    </StackPanel>
+
+                    <TextBlock Text="Оператор / область" Style="{StaticResource FieldLabel}" />
+                    <ComboBox Style="{StaticResource DropBox}" ItemsSource="{Binding SourceOptions}"
+                              SelectedValuePath="Id"
+                              SelectedValue="{Binding SourceId}"
+                              Margin="0,0,0,14">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Name}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <TextBlock Text="Група / черга відключень" Style="{StaticResource FieldLabel}" />
+                    <ComboBox Style="{StaticResource DropBox}" ItemsSource="{Binding GroupOptions}"
+                              SelectedItem="{Binding LvivQueueGroup}"
+                              Margin="0,0,0,14" />
+
+                    <DockPanel Margin="0,0,0,4">
+                        <Border DockPanel.Dock="Right" CornerRadius="10" Padding="9,1" Background="#22808080">
+                            <TextBlock Text="{Binding RefreshIntervalSeconds, StringFormat={}{0} с}" FontSize="12" />
+                        </Border>
+                        <TextBlock Text="Інтервал оновлення" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Slider Minimum="30" Maximum="600" TickFrequency="30" IsSnapToTickEnabled="True"
+                            Value="{Binding RefreshIntervalSeconds}" />
+
+                    <!-- Hidden: appears after 5 clicks on the status panel -->
+                    <CheckBox Style="{StaticResource Switch}" Content="Тестовий режим (8 → 0 за 5 с)"
+                              Margin="0,14,0,0"
+                              Visibility="{Binding DemoUnlocked, Converter={StaticResource B2V}}"
+                              IsChecked="{Binding DemoActive}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Warnings -->
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <TextBlock Text="&#xEA8F;" Style="{StaticResource CardIcon}" />
+                        <TextBlock Text="Попередження про відключення" Style="{StaticResource CardTitle}" />
+                    </StackPanel>
+                    <TextBlock Text="Сповіщення приходить за вказану кількість хвилин до відключення."
+                               FontSize="11.5" Opacity="0.65" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                    <ItemsControl ItemsSource="{Binding Warnings}" Margin="0,0,0,6">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="14" Padding="12,3,4,3" Margin="0,0,6,6"
+                                        BorderThickness="1" BorderBrush="#44808080" Background="#18808080"
+                                        Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                    <Border.RenderTransform><ScaleTransform x:Name="ChipScale" ScaleX="0.8" ScaleY="0.8" /></Border.RenderTransform>
+                                    <Border.Triggers>
+                                        <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.2" />
+                                                    <DoubleAnimation Storyboard.TargetName="ChipScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.25">
+                                                        <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.5" /></DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                    <DoubleAnimation Storyboard.TargetName="ChipScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.25">
+                                                        <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.5" /></DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </EventTrigger>
+                                    </Border.Triggers>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding StringFormat={}{0} хв}" VerticalAlignment="Center" />
+                                        <Button Content="&#xE711;"
+                                                FontFamily="{StaticResource IconFont}"
+                                                FontSize="10" Width="22" Height="22" Padding="0" Margin="6,0,0,0"
+                                                Background="Transparent" BorderThickness="0"
+                                                ToolTip="Видалити"
+                                                Command="{Binding DataContext.RemoveWarningCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Додати" MinWidth="80" Margin="8,0,0,0"
+                                Command="{Binding AddWarningCommand}" />
+                        <TextBox Text="{Binding NewWarningText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Хвилини до відключення (1–720), Enter — додати"
+                                 VerticalContentAlignment="Center" Padding="8,5">
+                            <TextBox.InputBindings>
+                                <KeyBinding Key="Return" Command="{Binding AddWarningCommand}" />
+                            </TextBox.InputBindings>
+                        </TextBox>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- General -->
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <TextBlock Text="&#xE713;" Style="{StaticResource CardIcon}" />
+                        <TextBlock Text="Загальні" Style="{StaticResource CardTitle}" />
+                    </StackPanel>
+                    <CheckBox Style="{StaticResource Switch}" Content="Показувати сповіщення Windows"
+                              Margin="0,0,0,12" IsChecked="{Binding NotificationsEnabled}" />
+                    <CheckBox Style="{StaticResource Switch}" Content="Сповіщати, коли графік змінився"
+                              Margin="0,0,0,12" IsChecked="{Binding NotifyOnScheduleChange}"
+                              IsEnabled="{Binding NotificationsEnabled}" />
+                    <CheckBox Style="{StaticResource Switch}" Content="Запускати разом із Windows"
+                              Margin="0,0,0,12" IsChecked="{Binding StartWithWindows}" />
+                    <CheckBox Style="{StaticResource Switch}" Content="Автоматично оновлювати програму"
+                              IsChecked="{Binding AutoUpdateEnabled}" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="Підказка: щоб пересунути або збільшити смужку, натисни правою кнопкою на ній і вибери «Перетягнути/збільшити віджет». Режим вимкнеться, щойно відпустиш смужку або клацнеш деінде."
+                       FontSize="11" Opacity="0.6" Margin="2,0,0,14" TextWrapping="Wrap" />
+
+            <!-- Actions -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Вихід" Click="OnExitClicked" Margin="0,0,8,0" MinWidth="76" />
+                <Button Content="Згорнути" IsCancel="True" Click="OnCloseClicked" MinWidth="84" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

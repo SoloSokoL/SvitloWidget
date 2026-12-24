@@ -4,11 +4,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$appProject = Join-Path $root "src\SvitloTray.App\SvitloTray.App.csproj"
+$appProject = Join-Path $root "src\SvitloWidget.App\SvitloWidget.App.csproj"
 $publishDir = Join-Path $root "artifacts\publish\win-x64"
 
 Write-Host "Running unit tests..."
-dotnet test (Join-Path $root "SvitloTray.sln") -c Release
+dotnet test (Join-Path $root "SvitloWidget.sln") -c Release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Publishing standalone single-file SvitloWidget.exe..."

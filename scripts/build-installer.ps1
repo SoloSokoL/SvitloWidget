@@ -30,13 +30,13 @@ if (-not $iscc) {
 
 if ($RunTests) {
     Write-Host "Running tests..."
-    dotnet test SvitloTray.sln -c Release
+    dotnet test SvitloWidget.sln -c Release
     if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
 }
 
 $publishDir = Join-Path $root "artifacts\publish\win-x64"
 Write-Host "Publishing SvitloWidget.exe..."
-dotnet publish src\SvitloTray.App\SvitloTray.App.csproj -c Release -p:PublishProfile=win-x64 -o $publishDir
+dotnet publish src\SvitloWidget.App\SvitloWidget.App.csproj -c Release -p:PublishProfile=win-x64 -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw "Publish failed." }
 
 Write-Host "Building installer..."
