@@ -25,6 +25,7 @@ public sealed class TrayIconService : IDisposable
     private bool _disposed;
     private PowerStatusSnapshot _latestStatus = PowerStatusSnapshot.Empty("SvitloWidget");
     private ContextMenu? _contextMenu;
+    public Func<IEnumerable<(string Name, bool Active, Action Select)>>? Schedules { get; set; }
     private PowerStatusKind _renderedKind;
     private bool _iconVisible = true;
 
@@ -267,7 +268,7 @@ public sealed class TrayIconService : IDisposable
         var styles = MenuStyles.Value;
         var menu = new ContextMenu
         {
-            MinWidth = 320,
+            MinWidth = 280,
             FontFamily = UiFont,
             Style = (Style)styles["TrayMenu"]
         };
@@ -276,10 +277,15 @@ public sealed class TrayIconService : IDisposable
         menu.Items.Add(BuildStatusHeader());
         menu.Items.Add(Sep());
 
-        menu.Items.Add(CreateItem("\uE72C", "Оновити графік зараз", () => RefreshRequested?.Invoke(this, EventArgs.Empty)));
+        var schedules = Schedules?.Invoke().ToList() ?? [];
+        if (schedules.Count > 1)
+        {
+            foreach (var (name, active, select) in schedules)
+                menu.Items.Add(CreateItem(active ? "\uE73E" : "\uE81C", name, select));
+            menu.Items.Add(Sep());
+        }
 
-        menu.Items.Add(Sep());
-
+        menu.Items.Add(CreateItem("\uE72C", "Оновити графік", () => RefreshRequested?.Invoke(this, EventArgs.Empty)));
         menu.Items.Add(CreateItem("\uE713", "Налаштування", () => OpenSettingsRequested?.Invoke(this, EventArgs.Empty)));
 
         menu.Items.Add(CreateItem(
@@ -289,9 +295,12 @@ public sealed class TrayIconService : IDisposable
 
         if (WidgetModeActive)
         {
-            menu.Items.Add(CreateItem("\uE7C2", "Перетягнути/збільшити віджет", () => MoveWidgetRequested?.Invoke(this, EventArgs.Empty)));
-            menu.Items.Add(CreateItem("\uE72C", "Скинути розмір віджета", () => ResetWidgetSizeRequested?.Invoke(this, EventArgs.Empty)));
-            menu.Items.Add(CreateItem("\uE7A7", "Скинути положення віджета", () => ResetWidgetPositionRequested?.Invoke(this, EventArgs.Empty)));
+            menu.Items.Add(CreateItem("\uE7C2", "Перемістити або змінити розмір", () => MoveWidgetRequested?.Invoke(this, EventArgs.Empty)));
+            menu.Items.Add(CreateItem("\uE7A7", "Скинути віджет", () =>
+            {
+                ResetWidgetSizeRequested?.Invoke(this, EventArgs.Empty);
+                ResetWidgetPositionRequested?.Invoke(this, EventArgs.Empty);
+            }));
         }
 
         menu.Items.Add(Sep());

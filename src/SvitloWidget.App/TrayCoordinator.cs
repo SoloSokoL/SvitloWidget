@@ -188,6 +188,19 @@ public sealed class TrayCoordinator : IDisposable
     public async Task StartAsync()
     {
         _settingsViewModel = new SettingsViewModel(_settingsService, _startupService, _currentStatus);
+        _settingsViewModel.Preview = FetchPlaceAsync;
+        _tray.Schedules = () => _settingsService.Current.Profiles.Select((p, i) =>
+            (p.Name, i == _settingsService.Current.ActiveProfile, (Action)(() =>
+            {
+                var s = _settingsService.Current;
+                (s.ActiveProfile, s.SourceId, s.LvivQueueGroup) = (i, p.SourceId, p.Group);
+                s.WarningMinutes = [.. p.WarningMinutes ?? s.WarningMinutes];
+                s.RefreshIntervalSeconds = p.RefreshIntervalSeconds ?? s.RefreshIntervalSeconds;
+                s.NotifyOnScheduleChange = p.NotifyOnScheduleChange ?? s.NotifyOnScheduleChange;
+                _settingsService.Save(s);
+                _settingsViewModel.LoadFromSettings();
+                if (_settingsWindow is not null) _ = _settingsViewModel.LoadPreviewsAsync();
+            })));
         _settingsViewModel.DemoRequested += (_, on) => SetDemo(on);
 
         // The last saved schedule lets the widget show the countdown at once, even before the network is up.
@@ -415,6 +428,7 @@ public sealed class TrayCoordinator : IDisposable
         _settingsWindow.WindowState = WindowState.Normal;
         _settingsWindow.Show();
         _settingsWindow.Activate();
+        _ = _settingsViewModel.LoadPreviewsAsync();
     }
 
     /// <summary>Starts or stops the periodic update check according to the user's setting.</summary>
@@ -500,6 +514,8 @@ public sealed class TrayCoordinator : IDisposable
         _widget?.Update(nextStatus);
         _settingsViewModel?.UpdateLiveStatus(nextStatus);
 
+        CheckOtherPlaces(now, settings);
+
         if (_lastSchedule is null)
         {
             return; // still waiting for the first schedule: nothing to notify about yet
@@ -546,6 +562,79 @@ public sealed class TrayCoordinator : IDisposable
         catch
         {
             // Keep the previous schedule.
+        }
+    }
+
+    // Schedules of the places that are not selected, so each can warn with its own minutes.
+    private readonly Dictionary<string, ScheduleSnapshot> _others = [];
+    private readonly HashSet<(string, long, int)> _otherFired = [];
+    private readonly Dictionary<string, DateTimeOffset> _othersDue = [];
+    private Task _othersTask = Task.CompletedTask;
+
+    private static string PlaceKey(ScheduleProfile p) => $"{p.SourceId}|{p.Group}|{p.Name}";
+
+    private Task<ScheduleSnapshot> FetchPlaceAsync(ScheduleProfile p)
+    {
+        // Temporary provider: only the parsed schedule stays in memory.
+        var region = OutageRegion.Find(p.SourceId);
+        IPowerScheduleProvider provider = region.Url is null
+            ? new LvivOblenergoScheduleProvider(_httpClient, () => p.Group, () => TimeSpan.Zero)
+            : new RegionalJsonScheduleProvider(_httpClient, region, () => p.Group, () => TimeSpan.Zero);
+        return provider.GetScheduleAsync(DateTimeOffset.Now);
+    }
+
+    private async Task FetchOthersAsync(List<ScheduleProfile> places)
+    {
+        foreach (var p in places)
+        {
+            var key = PlaceKey(p);
+            try
+            {
+                var schedule = await FetchPlaceAsync(p);
+                var settings = _settingsService.Current;
+                if (_others.TryGetValue(key, out var old) && settings.NotificationsEnabled &&
+                    (p.NotifyOnScheduleChange ?? settings.NotifyOnScheduleChange) && !SameSchedule(old, schedule, DateTimeOffset.Now))
+                {
+                    _notificationService.ShowToast($"{p.Name}: графік змінився", "Перевірте новий час відключень.");
+                }
+
+                _others[key] = schedule;
+            }
+            catch { /* keep the previous copy, retry later */ }
+        }
+    }
+
+    private void CheckOtherPlaces(DateTimeOffset now, AppSettings settings)
+    {
+        if (!settings.NotificationsEnabled) return;
+        var places = settings.Profiles.Where((_, i) => i != settings.ActiveProfile).ToList();
+        if (_othersTask.IsCompleted)
+        {
+            // Each place is downloaded at its own interval.
+            var due = places.Where(p => !_othersDue.TryGetValue(PlaceKey(p), out var at) || now >= at).ToList();
+            foreach (var p in due)
+                _othersDue[PlaceKey(p)] = now.AddSeconds(Math.Clamp(p.RefreshIntervalSeconds ?? settings.RefreshIntervalSeconds, 30, 3600));
+            if (due.Count > 0) _othersTask = FetchOthersAsync(due);
+        }
+
+        if (!settings.NotifyOnApproaching) return;
+        foreach (var p in places)
+        {
+            var key = PlaceKey(p);
+            if (!_others.TryGetValue(key, out var schedule)) continue;
+            // Already without power: the next slot is not news.
+            if (schedule.Outages.Any(o => o.Contains(now))) continue;
+            var next = schedule.Outages.Where(o => o.Start > now).OrderBy(o => o.Start).FirstOrDefault();
+            if (next is null) continue;
+            var left = next.Start - now;
+            var crossed = (p.WarningMinutes ?? settings.WarningMinutes)
+                .Where(m => left <= TimeSpan.FromMinutes(m) && _otherFired.Add((key, next.Start.UtcTicks, m)))
+                .ToList();
+            if (crossed.Count > 0)
+            {
+                _notificationService.ShowToast($"{p.Name}: скоро відключення",
+                    $"Через {(int)Math.Ceiling(left.TotalMinutes)} хв, о {next.Start.LocalDateTime:HH:mm}.");
+            }
         }
     }
 
@@ -600,7 +689,8 @@ public sealed class TrayCoordinator : IDisposable
         }
 
         var minutes = Math.Max(1, (int)Math.Ceiling(left.TotalMinutes));
-        _notificationService.ShowToast("Скоро відключення світла", $"Через {minutes} хв. {status.StatusDetail}");
+        _notificationService.ShowToast(settings.Profiles.Count > 1 && settings.ActiveProfile < settings.Profiles.Count
+            ? $"{settings.Profiles[settings.ActiveProfile].Name}: скоро відключення" : "Скоро відключення світла", $"Через {minutes} хв. {status.StatusDetail}");
     }
 
     public void Dispose()

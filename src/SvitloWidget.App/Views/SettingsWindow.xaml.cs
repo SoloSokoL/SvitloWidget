@@ -22,6 +22,9 @@ public partial class SettingsWindow : Window
         DataContext = viewModel;
         ShowInTaskbar = false;
         _viewModel = viewModel;
+        viewModel.PropertyChanged += OnPlaceChanged;
+        // The view model outlives the window: unsubscribe so the closed window can be collected.
+        Closed += (_, _) => viewModel.PropertyChanged -= OnPlaceChanged;
         MaxHeight = Math.Min(MaxHeight, SystemParameters.WorkArea.Height);
         foreach (UIElement element in RootPanel.Children)
         {
@@ -125,6 +128,72 @@ public partial class SettingsWindow : Window
     }
 
     public event EventHandler? ExitRequested;
+
+    private void OnPlaceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SettingsViewModel.SelectedProfile)) return;
+        var shift = new TranslateTransform();
+        PlacePanel.RenderTransform = shift;
+        var time = TimeSpan.FromMilliseconds(260);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        PlacePanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, time));
+        shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(24, 0, time) { EasingFunction = ease });
+    }
+
+    private static ProfileItem? ItemOf(object sender) => (sender as FrameworkElement)?.DataContext as ProfileItem;
+
+    private static T? Find<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            if (Find<T>(child) is { } deeper) return deeper;
+        }
+
+        return null;
+    }
+
+    private void OnRenameClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.MenuItem { Parent: System.Windows.Controls.ContextMenu { PlacementTarget: { } card } } ||
+            Find<System.Windows.Controls.TextBox>(card) is not { } box) return;
+        box.Visibility = Visibility.Visible;
+        // Focus after the menu has closed, otherwise it takes the focus back.
+        Dispatcher.BeginInvoke(() => { box.Focus(); box.SelectAll(); }, System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    private void OnRenameDone(object sender, RoutedEventArgs e) => ((UIElement)sender).Visibility = Visibility.Collapsed;
+
+    private void OnRenameKey(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter) return;
+        ((System.Windows.Controls.TextBox)sender).MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Next));
+        e.Handled = true;
+    }
+
+    private void OnChangePlaceClicked(object sender, RoutedEventArgs e)
+    {
+        if (ItemOf(sender) is not { } item) return;
+        _viewModel.SelectedProfile = item;
+        PlaceTab.IsSelected = true;
+        ShowEditor(true);
+    }
+
+    private void OnEditorDone(object sender, RoutedEventArgs e) => ShowEditor(false);
+
+    private void ShowEditor(bool editing)
+    {
+        PlacePanel.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        var shown = editing ? (UIElement)Editor : PlacePanel;
+        Editor.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+    }
+
+    private void OnRemoveClicked(object sender, RoutedEventArgs e)
+    {
+        if (ItemOf(sender) is { } item) _viewModel.RemoveProfileCommand.Execute(item);
+    }
 
     private int _statusClicks;
     private DateTime _lastStatusClick;

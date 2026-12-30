@@ -1,6 +1,6 @@
 #define MyAppName "SvitloWidget"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.7"
+  #define MyAppVersion "1.2.0"
 #endif
 #define MyAppPublisher "SvitloWidget"
 #define MyAppExeName "SvitloWidget.exe"
@@ -17,8 +17,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\artifacts\installer
 OutputBaseFilename=SvitloWidget-Setup
-Compression=lzma2/normal
-SolidCompression=no
+Compression=lzma2/max
+SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
@@ -35,7 +35,7 @@ Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 Name: "autostart"; Description: "Запускати {#MyAppName} разом із Windows"; Flags: checkedonce
 
 [Files]
-Source: "..\artifacts\publish\win-x64\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\artifacts\publish\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SvitloWidget.App"

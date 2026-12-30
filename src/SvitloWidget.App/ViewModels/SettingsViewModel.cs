@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using SvitloWidget.App.Tray;
+using SvitloWidget.App.Views;
 using SvitloWidget.Core.Models;
 using SvitloWidget.Core.Providers;
 using SvitloWidget.Infrastructure.Settings;
@@ -177,6 +178,61 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _lvivQueueGroup = keep;
         OnPropertyChanged(nameof(LvivQueueGroup));
     }
+    public ObservableCollection<ProfileItem> Profiles { get; } = [];
+    public IReadOnlyList<ProfileItem> Rows => SelectedProfile is { } p ? [p] : [];
+    public Func<ScheduleProfile, Task<ScheduleSnapshot>>? Preview { get; set; }
+    private ProfileItem? _selected;
+    public ProfileItem? SelectedProfile
+    {
+        get => _selected;
+        set
+        {
+            if (value is not null) Flush(); // a pending slider change belongs to the previous place
+            if (value is null || !SetField(ref _selected, value) || _loading) return;
+            _loading = true;
+            SourceId = value.Model.SourceId;
+            LvivQueueGroup = value.Model.Group;
+            ShowWarnings(value.Model.WarningMinutes ?? [.. Warnings]);
+            RefreshIntervalSeconds = value.Model.RefreshIntervalSeconds ?? RefreshIntervalSeconds;
+            NotifyOnScheduleChange = value.Model.NotifyOnScheduleChange ?? NotifyOnScheduleChange;
+            _loading = false;
+            Save();
+        }
+    }
+    public ICommand AddProfileCommand => new RelayCommand(_ =>
+    {
+        var item = new ProfileItem(new() { Name = $"Графік {Profiles.Count + 1}", SourceId = SourceId, Group = LvivQueueGroup, WarningMinutes = [.. Warnings], RefreshIntervalSeconds = RefreshIntervalSeconds, NotifyOnScheduleChange = NotifyOnScheduleChange }, AutoSave);
+        Profiles.Add(item);
+        SelectedProfile = item;
+        Save();
+        _ = LoadPreviewsAsync();
+    }, _ => Profiles.Count < 5);
+    public ICommand RemoveProfileCommand => new RelayCommand(p =>
+    {
+        if (p is not ProfileItem item || Profiles.Count < 2) return;
+        var wasSelected = item == SelectedProfile;
+        Profiles.Remove(item);
+        if (wasSelected) SelectedProfile = Profiles[0];
+        else Save();
+    });
+
+    public async Task LoadPreviewsAsync()
+    {
+        foreach (var item in Profiles.ToList())
+        {
+            try { if (Preview is not null) item.Show(await Preview(item.Model)); }
+            catch { item.Fail(); }
+            OnPropertyChanged(nameof(Rows));
+        }
+    }
+
+    private void ShowWarnings(IEnumerable<int> minutes)
+    {
+        var list = minutes.OrderByDescending(m => m).ToList();
+        Warnings.Clear();
+        foreach (var m in list) Warnings.Add(m);
+    }
+
     public ICommand AddWarningCommand { get; }
     public ICommand RemoveWarningCommand { get; }
 
@@ -306,7 +362,15 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
         NotificationsEnabled = current.NotificationsEnabled;
         AutoUpdateEnabled = current.AutoUpdateEnabled;
-        NotifyOnScheduleChange = current.NotifyOnScheduleChange;
+        Profiles.Clear();
+        var saved = current.Profiles is { Count: > 0 } ? current.Profiles
+            : [new ScheduleProfile { SourceId = SourceId, Group = LvivQueueGroup }];
+        foreach (var p in saved.Take(5)) Profiles.Add(new ProfileItem(p, AutoSave));
+        _selected = Profiles[Math.Clamp(current.ActiveProfile, 0, Profiles.Count - 1)];
+        OnPropertyChanged(nameof(SelectedProfile));
+        ShowWarnings(_selected.Model.WarningMinutes ?? current.WarningMinutes);
+        NotifyOnScheduleChange = _selected.Model.NotifyOnScheduleChange ?? current.NotifyOnScheduleChange;
+        RefreshIntervalSeconds = _selected.Model.RefreshIntervalSeconds ?? current.RefreshIntervalSeconds;
         StartWithWindows = _startupService.IsEnabled() || current.StartWithWindows;
         _loading = false;
     }
@@ -386,10 +450,23 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private void Save()
     {
         _saveDelay.Stop();
+        OnPropertyChanged(nameof(Rows));
         var current = _settingsService.Current;
         _queueBySource[SourceId] = LvivQueueGroup;
+        var changed = false;
+        if (SelectedProfile is { } sel)
+        {
+            changed = sel.Model.SourceId != SourceId || sel.Model.Group != LvivQueueGroup;
+            sel.Model.SourceId = SourceId;
+            sel.Model.Group = LvivQueueGroup;
+            sel.Model.WarningMinutes = [.. Warnings];
+            sel.Model.RefreshIntervalSeconds = RefreshIntervalSeconds;
+            sel.Model.NotifyOnScheduleChange = NotifyOnScheduleChange;
+        }
         var updated = new AppSettings
         {
+            Profiles = Profiles.Select(p => p.Model).ToList(),
+            ActiveProfile = Math.Max(0, Profiles.IndexOf(SelectedProfile!)),
             ProviderKind = ScheduleProviderKind.LvivOblenergo,
             SourceId = SourceId,
             LvivQueueGroup = OutageRegion.Find(SourceId).NormalizeGroup(LvivQueueGroup),
@@ -421,6 +498,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             }
 
             _settingsService.Save(updated);
+            if (changed) _ = LoadPreviewsAsync();
         }
         catch (Exception ex)
         {

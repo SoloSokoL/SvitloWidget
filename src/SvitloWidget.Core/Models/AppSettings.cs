@@ -46,6 +46,9 @@ public sealed class AppSettings
     /// <summary>Last queue chosen for each source, so switching regions does not lose it.</summary>
     public Dictionary<string, string> QueueBySource { get; set; } = [];
 
+    public List<ScheduleProfile> Profiles { get; set; } = [];
+    public int ActiveProfile { get; set; }
+
     public int RefreshIntervalSeconds { get; set; } = 120;
 
     public MockScenario MockScenario { get; set; } = MockScenario.PowerOnFar;
@@ -100,4 +103,14 @@ public sealed class ManualOutageEntry
 {
     public string StartTime { get; set; } = "14:00";
     public string EndTime { get; set; } = "18:00";
+}
+
+public sealed class ScheduleProfile
+{
+    public string Name { get; set; } = "Дім";
+    public string SourceId { get; set; } = OutageRegion.LvivOfficialId;
+    public string Group { get; set; } = "1.1";
+    public List<int>? WarningMinutes { get; set; }
+    public int? RefreshIntervalSeconds { get; set; }
+    public bool? NotifyOnScheduleChange { get; set; }
 }

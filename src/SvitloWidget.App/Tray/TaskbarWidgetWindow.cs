@@ -774,18 +774,14 @@ public sealed class TaskbarWidgetWindow
         if (_dragging)
         {
             _dragging = false;
-            SetEditing(false); // released after moving/resizing: done
+            // Edit mode stays on: only a click elsewhere (see FastCheck) or a right click ends it.
             if (TryGetTaskbar(out var tb) && NativeMethods.GetWindowRect(_hwnd, out var wr))
             {
                 _offsetDip = (wr.Left - tb.Left) / Scale;
                 PlacementChanged?.Invoke(this, (_offsetDip, _widthDip, _sizeDip));
             }
         }
-        else if (_editing)
-        {
-            SetEditing(false);
-        }
-        else
+        else if (!_editing)
         {
             Clicked?.Invoke(this, EventArgs.Empty);
         }
