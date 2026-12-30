@@ -10,6 +10,7 @@ public sealed class ProfileItem(ScheduleProfile model, Action save) : INotifyPro
 {
     public ScheduleProfile Model => model;
     public string Name { get => model.Name; set { if (string.IsNullOrWhiteSpace(value)) return; model.Name = value; PropertyChanged?.Invoke(this, new(nameof(Name))); save(); } }
+    public string Icon { get => model.Icon; set { model.Icon = value; PropertyChanged?.Invoke(this, new(nameof(Icon))); save(); } }
     public IReadOnlyList<OutageSlot>? Outages { get; private set; }
     public string Summary { get; private set; } = "Завантаження…";
     public event PropertyChangedEventHandler? PropertyChanged;

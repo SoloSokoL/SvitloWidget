@@ -54,6 +54,7 @@ public sealed class TrayIconService : IDisposable
     public event EventHandler? ResetWidgetPositionRequested;
     public event EventHandler? ResetWidgetSizeRequested;
     public event EventHandler? MoveWidgetRequested;
+    public event EventHandler? TaskbarRecreated;
 
     /// <summary>true while the taskbar widget is shown instead of the notification-area icon (affects the menu only).</summary>
     public bool WidgetModeActive { get; set; }
@@ -228,6 +229,7 @@ public sealed class TrayIconService : IDisposable
                 EnsureIconAdded();
             }
 
+            TaskbarRecreated?.Invoke(this, EventArgs.Empty);
             handled = true;
             return IntPtr.Zero;
         }
@@ -304,7 +306,7 @@ public sealed class TrayIconService : IDisposable
         }
 
         menu.Items.Add(Sep());
-        menu.Items.Add(CreateItem("\uE711", "Вийти", () => ExitRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(CreateItem("\uE7E8", "Вимкнути програму", () => ExitRequested?.Invoke(this, EventArgs.Empty)));
 
         return menu;
     }

@@ -201,7 +201,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
     public ICommand AddProfileCommand => new RelayCommand(_ =>
     {
-        var item = new ProfileItem(new() { Name = $"Графік {Profiles.Count + 1}", SourceId = SourceId, Group = LvivQueueGroup, WarningMinutes = [.. Warnings], RefreshIntervalSeconds = RefreshIntervalSeconds, NotifyOnScheduleChange = NotifyOnScheduleChange }, AutoSave);
+        var number = 1;
+        while (Profiles.Any(p => p.Name == $"Графік {number}")) number++;
+        var item = new ProfileItem(new() { Name = $"Графік {number}", SourceId = SourceId, Group = LvivQueueGroup, WarningMinutes = [.. Warnings], RefreshIntervalSeconds = RefreshIntervalSeconds, NotifyOnScheduleChange = NotifyOnScheduleChange }, AutoSave);
         Profiles.Add(item);
         SelectedProfile = item;
         Save();

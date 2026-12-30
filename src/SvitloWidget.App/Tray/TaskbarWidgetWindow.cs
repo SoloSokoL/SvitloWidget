@@ -23,7 +23,7 @@ public sealed class TaskbarWidgetWindow
 
 
     [Flags]
-    private enum Zone { Move = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
+    private enum Zone { Move, Left, Right }
 
     private static readonly FontFamily DigitsFont = new("Bahnschrift SemiBold, Bahnschrift, Segoe UI");
 
@@ -75,7 +75,12 @@ public sealed class TaskbarWidgetWindow
 
     private IntPtr _hwnd;
     private bool _mouseDown;
-    private bool _editing; // switched on from the menu; a plain click switches it off
+    private bool _editing; // switched on from the menu; ended by "Готово", "Скасувати" or a right click
+    private EditToolbarWindow? _toolbar;
+    private (double? Offset, double? Width, double Height) _beforeEdit;
+    private NativeMethods.WinEventProc? _reorderProc; // field: the delegate must outlive the hook
+    private IntPtr _reorderHook;
+    private bool _checkQueued;
     private bool _dragging;
     private readonly Border _dragFrame = new()
     {
@@ -163,9 +168,9 @@ public sealed class TaskbarWidgetWindow
         _timer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => Tick();
 
-        // Light 150 ms watchdog: re-creates the widget after an Explorer restart and keeps it above the
-        // taskbar's own content.
-        _fastTimer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(150) };
+        // Rare fallback only. Normally the WinEvent hook (z-order) and TaskbarCreated (Explorer restart) call
+        // CheckNow(); this covers whatever they miss.
+        _fastTimer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(2) };
         _fastTimer.Tick += (_, _) => FastCheck();
     }
 
@@ -193,15 +198,60 @@ public sealed class TaskbarWidgetWindow
     /// <summary>Shows the frame and allows dragging/resizing until the next plain click.</summary>
     public void BeginEdit()
     {
-        _ = NativeMethods.GetAsyncKeyState(0x01); // forget the click on the menu item
+        if (_hwnd == IntPtr.Zero || _editing)
+        {
+            return;
+        }
+
+        _beforeEdit = (_offsetDip, _widthDip, _sizeDip);
         SetEditing(true);
     }
+
+    /// <summary>Checks the taskbar right away (Explorer restarted, or its windows were reordered).</summary>
+    public void CheckNow() => FastCheck();
 
     private void SetEditing(bool editing)
     {
         _editing = editing;
         ShowHandles(editing);
         _surface.Cursor = editing ? Cursors.SizeAll : null;
+        ToolTipService.SetIsEnabled(_root, !editing); // the tooltip would cover the toolbar
+
+        if (editing)
+        {
+            _toolbar = new EditToolbarWindow(_lightTheme);
+            _toolbar.Smaller += () => Resize(-1);
+            _toolbar.Bigger += () => Resize(1);
+            _toolbar.Reset += () => Apply((null, null, new AppSettings().WidgetSizeDip));
+            _toolbar.Cancel += () => { Apply(_beforeEdit); SetEditing(false); };
+            _toolbar.Done += () => SetEditing(false);
+            _toolbar.ContentRendered += (_, _) => PlaceToolbar();
+            _toolbar.SizeChanged += (_, _) => PlaceToolbar();
+            _toolbar.Show();
+        }
+        else
+        {
+            var toolbar = _toolbar;
+            _toolbar = null;
+            toolbar?.Close();
+        }
+    }
+
+    private void PlaceToolbar()
+    {
+        if (_toolbar is not null && NativeMethods.GetWindowRect(_hwnd, out var own) && TryGetTaskbar(out var tb))
+        {
+            _toolbar.PlaceAbove(own, tb, Scale);
+        }
+    }
+
+    private void Apply((double? Offset, double? Width, double Height) placement)
+    {
+        (_offsetDip, _widthDip, _sizeDip) = placement;
+        ApplyFontSize();
+        Reposition();
+        PlaceToolbar();
+        PlacementChanged?.Invoke(this, placement);
     }
 
     public void SetOffset(double? offsetDip)
@@ -301,6 +351,7 @@ public sealed class TaskbarWidgetWindow
         _closed = true;
         _timer.Stop();
         _fastTimer.Stop();
+        SetEditing(false);
         _blast?.Close();
         DestroySource();
     }
@@ -419,6 +470,7 @@ public sealed class TaskbarWidgetWindow
             _hwnd = _source.Handle;
             _lastCreateError = null;
             _lastPlacement = null;
+            HookReorder(taskbar);
             return true;
         }
         catch (Exception ex)
@@ -437,6 +489,12 @@ public sealed class TaskbarWidgetWindow
     private void DestroySource()
     {
         _revealTimer.Stop();
+        if (_reorderHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_reorderHook);
+            _reorderHook = IntPtr.Zero;
+        }
+
         _hwnd = IntPtr.Zero;
         var source = _source;
         _source = null;
@@ -445,6 +503,33 @@ public sealed class TaskbarWidgetWindow
             source.RootVisual = null;
             source.Dispose();
         }
+    }
+
+    /// <summary>Explorer reports z-order changes itself, so nothing has to be polled several times a second.</summary>
+    private void HookReorder(IntPtr taskbar)
+    {
+        _ = NativeMethods.GetWindowThreadProcessId(taskbar, out var explorer);
+        _reorderProc ??= (_, _, _, _, _, _, _) =>
+        {
+            // Explorer sends these in bursts: handle one check per 100 ms.
+            if (_checkQueued)
+            {
+                return;
+            }
+
+            _checkQueued = true;
+            _ = Task.Delay(100).ContinueWith(_ => _timer.Dispatcher.BeginInvoke(() =>
+            {
+                _checkQueued = false;
+                if (!_closed)
+                {
+                    FastCheck();
+                }
+            }));
+        };
+        _reorderHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_OBJECT_REORDER, NativeMethods.EVENT_OBJECT_REORDER,
+            IntPtr.Zero, _reorderProc, explorer, 0, NativeMethods.WINEVENT_OUTOFCONTEXT);
     }
 
     private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -507,19 +592,11 @@ public sealed class TaskbarWidgetWindow
 
     private void FastCheck()
     {
-        // A click anywhere else ends the edit mode. Polled: such clicks never reach this window.
-        if (_editing && !_mouseDown &&
-            (NativeMethods.GetAsyncKeyState(0x01 /* left button */) & 0x8001) != 0 &&
-            NativeMethods.GetCursorPos(out var cursor) && NativeMethods.GetWindowRect(_hwnd, out var own) &&
-            (cursor.X < own.Left || cursor.X >= own.Right || cursor.Y < own.Top || cursor.Y >= own.Bottom))
-        {
-            SetEditing(false);
-        }
-
         if (EnsureCreated())
         {
             _dragging = false;
             _mouseDown = false;
+            SetEditing(false);
             Reposition();
         }
 
@@ -626,12 +703,14 @@ public sealed class TaskbarWidgetWindow
         _baseX = client.X;
         _baseY = client.Y;
 
-        var placement = $"{x},{y} {w}x{h} taskbar=({tb.Left},{tb.Top},{tb.Right},{tb.Bottom}) scale={scale:0.##} offset={_offsetDip?.ToString() ?? "auto"}";
-        if (placement != _lastPlacement)
+        var placement = $"{x},{y} {w}x{h} taskbar=({tb.Left},{tb.Top},{tb.Right},{tb.Bottom}) scale={scale:0.##} offset={_offsetDip?.ToString() ?? "auto"} shown={_revealed}";
+        if (placement == _lastPlacement)
         {
-            _lastPlacement = placement;
-            Diag.Log("Widget placed at " + placement + ", visible=" + NativeMethods.IsWindowVisible(_hwnd));
+            return; // nothing moved: no log line and no SetWindowPos every second
         }
+
+        _lastPlacement = placement;
+        Diag.Log("Widget placed at " + placement + ", visible=" + NativeMethods.IsWindowVisible(_hwnd));
 
         NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, _revealed ? _baseX + _shakeX : HiddenX, _baseY + _shakeY, w, h, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
     }
@@ -639,26 +718,14 @@ public sealed class TaskbarWidgetWindow
     private void ShowHandles(bool visible) =>
         _dragFrame.Visibility = _grips.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
+    // Only two zones besides moving: the side edges change the width. Height: wheel or the toolbar buttons.
     private Zone HitZone(Point p)
     {
-        var zone = Zone.Move;
-        var side = Math.Min(10, _surface.ActualWidth / 4);
-        var edge = Math.Min(7, _surface.ActualHeight / 4);
-        if (p.X <= side) zone |= Zone.Left;
-        else if (p.X >= _surface.ActualWidth - side) zone |= Zone.Right;
-        if (p.Y <= edge) zone |= Zone.Top;
-        else if (p.Y >= _surface.ActualHeight - edge) zone |= Zone.Bottom;
-        return zone;
+        var side = Math.Min(8, _surface.ActualWidth / 5);
+        return p.X <= side ? Zone.Left : p.X >= _surface.ActualWidth - side ? Zone.Right : Zone.Move;
     }
 
-    private static Cursor CursorFor(Zone zone) => zone switch
-    {
-        Zone.Left or Zone.Right => Cursors.SizeWE,
-        Zone.Top or Zone.Bottom => Cursors.SizeNS,
-        Zone.Left | Zone.Top or Zone.Right | Zone.Bottom => Cursors.SizeNWSE,
-        Zone.Right | Zone.Top or Zone.Left | Zone.Bottom => Cursors.SizeNESW,
-        _ => Cursors.SizeAll
-    };
+    private static Cursor CursorFor(Zone zone) => zone == Zone.Move ? Cursors.SizeAll : Cursors.SizeWE;
 
     private void OnLeftDown(object sender, MouseButtonEventArgs e)
     {
@@ -702,19 +769,12 @@ public sealed class TaskbarWidgetWindow
         }
 
         _dragging = true;
+        _lastPlacement = null; // moved by hand: the next Reposition must apply its position
         var scale = Scale;
 
-        // The widget stays vertically centred, so one pulled pixel changes the height by two.
-        if (_zone.HasFlag(Zone.Top) || _zone.HasFlag(Zone.Bottom))
+        if (_zone != Zone.Move)
         {
-            var grow = (_zone.HasFlag(Zone.Top) ? -dy : dy) * 2 / scale;
-            _widthDip = _downWidthDip; // pulling the height must not change the width
-            _sizeDip = Math.Clamp(_downHeightDip + grow, MinHeight, MaxHeight);
-        }
-
-        if (_zone.HasFlag(Zone.Left) || _zone.HasFlag(Zone.Right))
-        {
-            var grow = (_zone.HasFlag(Zone.Left) ? -dx : dx) / scale;
+            var grow = (_zone == Zone.Left ? -dx : dx) / scale;
             _widthDip = Math.Clamp(_downWidthDip + grow, MinWidth, MaxWidth);
         }
 
@@ -722,7 +782,7 @@ public sealed class TaskbarWidgetWindow
 
         // Pulling the left edge keeps the right edge in place.
         var x = _zone == Zone.Move ? _downLeft + dx
-            : _zone.HasFlag(Zone.Left) ? _downLeft + (int)Math.Round((_downWidthDip - WidthDip) * scale)
+            : _zone == Zone.Left ? _downLeft + (int)Math.Round((_downWidthDip - WidthDip) * scale)
             : _downLeft;
         var w = WidthPx;
         var h = HeightPx;
@@ -733,6 +793,7 @@ public sealed class TaskbarWidgetWindow
         NativeMethods.SetWindowPos(
             _hwnd, IntPtr.Zero, client.X, client.Y, w, h,
             NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+        PlaceToolbar();
     }
 
     private void OnWheel(object sender, MouseWheelEventArgs e)
@@ -742,8 +803,14 @@ public sealed class TaskbarWidgetWindow
             return;
         }
 
+        Resize(Math.Sign(e.Delta));
+        e.Handled = true;
+    }
+
+    private void Resize(int direction)
+    {
         var oldWidth = WidthDip;
-        var height = Math.Clamp(_sizeDip + (Math.Sign(e.Delta) * 2), MinHeight, MaxHeight);
+        var height = Math.Clamp(_sizeDip + (direction * 2), MinHeight, MaxHeight);
         if (_widthDip is { } width)
         {
             _widthDip = Math.Clamp(width * height / _sizeDip, MinWidth, MaxWidth);
@@ -757,8 +824,8 @@ public sealed class TaskbarWidgetWindow
 
         ApplyFontSize();
         Reposition();
+        PlaceToolbar();
         PlacementChanged?.Invoke(this, (_offsetDip, _widthDip, _sizeDip));
-        e.Handled = true;
     }
 
     private void OnLeftUp(object sender, MouseButtonEventArgs e)
@@ -774,7 +841,7 @@ public sealed class TaskbarWidgetWindow
         if (_dragging)
         {
             _dragging = false;
-            // Edit mode stays on: only a click elsewhere (see FastCheck) or a right click ends it.
+            // Edit mode stays on until "Готово", "Скасувати" or a right click.
             if (TryGetTaskbar(out var tb) && NativeMethods.GetWindowRect(_hwnd, out var wr))
             {
                 _offsetDip = (wr.Left - tb.Left) / Scale;
@@ -799,7 +866,6 @@ public sealed class TaskbarWidgetWindow
             _sizeDip = _downHeightDip; // an interrupted resize is not saved: go back
             _widthDip = _downWidthSetting;
             ApplyFontSize();
-            SetEditing(false);
             Reposition();
         }
     }

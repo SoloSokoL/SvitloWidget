@@ -6,8 +6,9 @@ using System.Windows.Threading;
 namespace SvitloWidget.App;
 
 /// <summary>
-/// Keeps the resident memory of the always-on tray app small: shortly after startup, every few minutes and
-/// after the settings window closes it compacts the GC heap and asks Windows to trim the working set.
+/// Keeps resident memory small: shortly after startup, every two minutes and after the settings window closes it
+/// compacts the GC heap and trims the working set. The trim lowers the Task Manager figure; pages still in use
+/// come back, so private bytes (written to the log) show what is really allocated.
 /// </summary>
 internal static class MemoryTrimmer
 {
@@ -23,7 +24,7 @@ internal static class MemoryTrimmer
         _timer.Tick += (_, _) =>
         {
             _ = Task.Run(Trim);
-            _timer!.Interval = TimeSpan.FromMinutes(5);
+            _timer!.Interval = TimeSpan.FromMinutes(2);
         };
         _timer.Start();
     }
@@ -51,6 +52,7 @@ internal static class MemoryTrimmer
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
             using var process = Process.GetCurrentProcess();
+            Diag.Log($"Memory: private {process.PrivateMemorySize64 / 1048576} MB");
             SetProcessWorkingSetSize(process.Handle, new IntPtr(-1), new IntPtr(-1));
         }
         catch

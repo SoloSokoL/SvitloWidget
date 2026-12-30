@@ -50,6 +50,10 @@ public partial class App : Application
             return;
         }
 
+        // No Direct3D device and GPU buffers: saves a good part of the process memory, and a strip that redraws
+        // once a second costs next to nothing on the CPU. Must be set before the first window is created.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
         var settingsService = new JsonSettingsService();
         var startupService = new RegistryStartupService();
         var notificationService = new WindowsToastNotificationService();

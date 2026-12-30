@@ -246,4 +246,18 @@ internal static class NativeMethods
             // Older Windows builds: nothing to do.
         }
     }
+
+    public const uint EVENT_OBJECT_REORDER = 0x8004;
+    public const uint WINEVENT_OUTOFCONTEXT = 0;
+
+    public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint process, uint thread, uint flags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern bool UnhookWinEvent(IntPtr hook);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 }

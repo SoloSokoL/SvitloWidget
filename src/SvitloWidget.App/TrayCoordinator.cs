@@ -116,6 +116,7 @@ public sealed class TrayCoordinator : IDisposable
             _widget?.ResetSize(current.WidgetSizeDip);
         };
         _tray.MoveWidgetRequested += (_, _) => _widget?.BeginEdit();
+        _tray.TaskbarRecreated += (_, _) => _widget?.CheckNow();
         _tray.OpenSettingsRequested += (_, _) => ShowSettings();
         _tray.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
         _tray.RefreshRequested += async (_, _) =>
@@ -404,10 +405,7 @@ public sealed class TrayCoordinator : IDisposable
         {
             // Created on demand and destroyed when hidden: a hidden WPF window keeps tens of MB resident.
             _settingsViewModel.LoadFromSettings();
-            var window = new SettingsWindow(_settingsViewModel)
-            {
-                ShowInTaskbar = false
-            };
+            var window = new SettingsWindow(_settingsViewModel);
             _settingsWindow = window;
             window.ExitRequested += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
             window.IsVisibleChanged += (_, e) =>

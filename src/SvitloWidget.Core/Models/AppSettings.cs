@@ -108,6 +108,7 @@ public sealed class ManualOutageEntry
 public sealed class ScheduleProfile
 {
     public string Name { get; set; } = "Дім";
+    public string Icon { get; set; } = "\uE80F"; // Segoe Fluent/MDL2 glyph
     public string SourceId { get; set; } = OutageRegion.LvivOfficialId;
     public string Group { get; set; } = "1.1";
     public List<int>? WarningMinutes { get; set; }

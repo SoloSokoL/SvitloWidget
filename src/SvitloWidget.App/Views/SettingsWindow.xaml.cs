@@ -20,7 +20,6 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         DataContext = viewModel;
-        ShowInTaskbar = false;
         _viewModel = viewModel;
         viewModel.PropertyChanged += OnPlaceChanged;
         // The view model outlives the window: unsubscribe so the closed window can be collected.
@@ -163,13 +162,134 @@ public partial class SettingsWindow : Window
         Dispatcher.BeginInvoke(() => { box.Focus(); box.SelectAll(); }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    private void OnRenameDone(object sender, RoutedEventArgs e) => ((UIElement)sender).Visibility = Visibility.Collapsed;
+    private static readonly (string Glyph, string Name)[] PlaceIcons =
+    [
+        ("\uE80F", "Дім"), ("\uE821", "Робота"), ("\uE7BE", "Навчання"), ("\uE719", "Магазин"), ("\uEC32", "Кафе"),
+        ("\uE716", "Родичі"), ("\uEB51", "Улюблене"), ("\uE734", "Зірка"), ("\uE804", "Гараж"), ("\uE95E", "Здоров’я")
+    ];
+
+    private void OnIconClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ProfileItem item } button)
+        {
+            ShowIconPicker(button, item);
+        }
+    }
+
+    private void OnChangeIconClicked(object sender, RoutedEventArgs e)
+    {
+        if (ItemOf(sender) is { } item &&
+            sender is System.Windows.Controls.MenuItem { Parent: System.Windows.Controls.ContextMenu { PlacementTarget: { } card } })
+        {
+            // Open after the menu has closed, otherwise the popup closes with it.
+            Dispatcher.BeginInvoke(() => ShowIconPicker(card, item), System.Windows.Threading.DispatcherPriority.Input);
+        }
+    }
+
+    private void ShowIconPicker(UIElement target, ProfileItem item)
+    {
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5 };
+        var frame = new System.Windows.Controls.Border
+        {
+            BorderBrush = Brushes.Gray,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(6),
+            Child = grid
+        };
+        // Theme brushes: the window's own background may be transparent.
+        frame.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "SolidBackgroundFillColorBaseBrush");
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = target,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            StaysOpen = false,
+            AllowsTransparency = true,
+            Child = frame
+        };
+
+        foreach (var (glyph, name) in PlaceIcons)
+        {
+            var glyphText = new System.Windows.Controls.TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)FindResource("IconFont"),
+                FontSize = 18
+            };
+            if (glyph == item.Icon)
+            {
+                glyphText.Foreground = Brushes.Black;
+            }
+            else
+            {
+                glyphText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+            }
+
+            var choice = new System.Windows.Controls.Button
+            {
+                Content = glyphText,
+                Background = glyph == item.Icon ? new SolidColorBrush(Color.FromRgb(0xEA, 0xB3, 0x08)) : Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Width = 40,
+                Height = 40,
+                Margin = new Thickness(2),
+                ToolTip = name
+            };
+            choice.Click += (_, _) =>
+            {
+                item.Icon = glyph;
+                popup.IsOpen = false;
+            };
+            grid.Children.Add(choice);
+        }
+
+        popup.IsOpen = true;
+    }
+
+    private void OnRenameDone(object sender, RoutedEventArgs e)
+    {
+        var box = (System.Windows.Controls.TextBox)sender;
+        var binding = box.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty);
+        binding?.UpdateSource();
+        binding?.UpdateTarget(); // a blank name is rejected: show the old one again
+        box.Visibility = Visibility.Collapsed;
+    }
 
     private void OnRenameKey(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key != System.Windows.Input.Key.Enter) return;
-        ((System.Windows.Controls.TextBox)sender).MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Next));
+        if (e.Key is not (System.Windows.Input.Key.Enter or System.Windows.Input.Key.Escape)) return;
+        var box = (System.Windows.Controls.TextBox)sender;
+        if (e.Key == System.Windows.Input.Key.Escape)
+        {
+            box.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateTarget(); // cancel
+        }
+
+        FocusCardOf(box);
         e.Handled = true;
+    }
+
+    /// <summary>Moves the focus to the card that holds the box, which ends renaming.</summary>
+    private static void FocusCardOf(DependencyObject element)
+    {
+        for (var node = VisualTreeHelper.GetParent(element); node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is System.Windows.Controls.ListBoxItem card)
+            {
+                card.Focus();
+                return;
+            }
+        }
+    }
+
+    /// <summary>A click on empty space does not move the focus by itself, so finish renaming here.</summary>
+    protected override void OnPreviewMouseDown(System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox { Tag: "Rename", IsMouseOver: false } box)
+        {
+            FocusCardOf(box);
+        }
+
+        base.OnPreviewMouseDown(e);
     }
 
     private void OnChangePlaceClicked(object sender, RoutedEventArgs e)
@@ -227,18 +347,6 @@ public partial class SettingsWindow : Window
     {
         _allowClose = true;
         Close();
-    }
-
-    protected override void OnStateChanged(EventArgs e)
-    {
-        base.OnStateChanged(e);
-
-        // The window has no taskbar button, so a minimized window would sit on the desktop. Hide it instead.
-        if (WindowState == WindowState.Minimized)
-        {
-            WindowState = WindowState.Normal;
-            Hide();
-        }
     }
 
     protected override void OnClosing(CancelEventArgs e)
